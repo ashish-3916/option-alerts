@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsRec · Backtesting</title>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system, system-ui, sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  nav a { color:var(--muted); text-decoration:none; margin-right:14px; padding-bottom:4px; }
+  nav a.active { color:var(--text); border-bottom:2px solid var(--accent); }
+  .banner { background:var(--banner-bg); color:var(--banner-text); padding:8px 24px; font-size:13px; border-bottom:1px solid var(--line); }
+  main { padding:20px 24px 40px; max-width:1400px; margin:0 auto; }
+  .muted { color:var(--muted); }
+  .intro { margin:0 0 16px; color:var(--muted); }
+  code { background:var(--code-bg); border:1px solid var(--line); border-radius:4px; padding:1px 6px; font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--text); }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 16px; min-width:140px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .stat.big { min-width:200px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin-bottom:16px; }
+  canvas { width:100%; height:240px; display:block; }
+  .tablewrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tr:last-child td { border-bottom:none; }
+  .tgt { color:var(--ce); } .sl { color:var(--pe); }
+  .badge { padding:2px 8px; border-radius:10px; font-weight:600; font-size:12px; }
+  .badge.BUY_CE { background:var(--ce-bg); color:var(--ce); }
+  .badge.BUY_PE { background:var(--pe-bg); color:var(--pe); }
+  .tag { padding:1px 7px; border-radius:4px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
+  .tag.TARGET { color:var(--ce); border-color:var(--ce); }
+  .tag.STOP { color:var(--pe); border-color:var(--pe); }
+  .tag.SIGNAL { color:var(--s2); border-color:var(--s2); }
+  .st2 .c-bb { display:none; }
+  th[data-sort] { cursor:pointer; user-select:none; }
+  th[data-sort]:hover { color:var(--text); }
+  th[data-sort].on { color:var(--text); }
+  th[data-sort].on::after { content:" ▲"; font-size:10px; }
+  th[data-sort].on.desc::after { content:" ▼"; }
+  .switch { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:14px; }
+  ul { margin:6px 0; padding-left:20px; } li { margin:4px 0; }
+  .empty { padding:40px; text-align:center; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:8px; }
+  .warn { border-left:4px solid var(--banner-text); }
+  .tabs { margin-bottom:14px; }
+  .tabs button { background:var(--card); color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:6px 14px; margin-right:6px; cursor:pointer; font:inherit; }
+  .tabs button.on { color:var(--text); border-color:var(--accent); }
+  th.cur, td.cur { background:var(--code-bg); }
+  .tc-grid { display:grid; grid-template-columns:minmax(260px, 340px) 1fr; gap:14px; align-items:start; }
+  @media (max-width:900px) { .tc-grid { grid-template-columns:1fr; } }
+  .tc-list { max-height:520px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; background:var(--inset); }
+  .tc-row { display:flex; justify-content:space-between; gap:8px; padding:7px 10px; border-bottom:1px solid var(--line); cursor:pointer; font-variant-numeric:tabular-nums; }
+  .tc-row:last-child { border-bottom:none; }
+  .tc-row:hover { background:var(--code-bg); }
+  .tc-row.on { background:var(--card); box-shadow:inset 3px 0 0 var(--accent); }
+  .tc-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .tc-bar select, .tc-bar button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; font:inherit; font-size:13px; cursor:pointer; }
+  .tc-bar button:disabled { opacity:.4; cursor:default; }
+  #tc-chart { height:420px; }
+  #tc-eq { height:160px; margin-bottom:14px; }
+  .lg { display:inline-block; width:14px; height:3px; margin:0 5px 2px 12px; vertical-align:middle; }
+  #cmp-head th { white-space:normal; min-width:120px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="brand">Options<span>Rec</span></h1>
+  <nav><a href="/chart">Live charts</a><a href="/">Suggestions</a><a href="/paper">Paper trading</a><a href="/backtest" class="active">Backtesting</a><a href="/strategy">Strategy setup</a></nav>
+</header>
+<div class="banner">Suggestions only. This app never places or executes any trade. Backtest results are historical and are not a prediction.</div>
+
+<main>
+  <div class="switch"><div class="seg" id="seg"></div><div class="seg" id="seg-min"></div><span class="muted" id="seg-note">Last 7 days, results kept separate per strategy and candle size. Live suggestions and paper trading stay on 5-minute candles.</span></div>
+  <div class="empty" id="empty" hidden>
+    <span id="empty-title">No backtest has been run for this strategy yet.</span><br><br>
+    Run it in a terminal (it needs today's Kite login):<br><br>
+    <code id="cmd">python -m optalerts.backtest --days 7 --lots 2 --candle-minutes 5</code>
+  </div>
+
+  <div id="content" hidden>
+    
+    <p class="intro" id="intro"></p>
+    <div class="cards" id="cards"></div>
+
+    <div class="panel" id="cmp-panel" hidden>
+      <h2>Effect of the filters <span class="muted">(same days, same data; the shaded column is your current setting)</span></h2>
+      <div class="tablewrap"><table>
+        <thead id="cmp-head"></thead>
+        <tbody id="cmp"></tbody>
+      </table></div>
+      <p class="muted" id="cmp-note"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Cumulative profit / loss <span class="muted" id="eq-note"></span></h2>
+      <canvas id="eq"></canvas>
+    </div>
+
+    <div class="panel">
+      <h2>By index</h2>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Index</th><th class="num">Trades</th><th class="num">Wins</th><th class="num">Win rate</th><th class="num">P&amp;L (₹)</th></tr></thead>
+        <tbody id="by-index"></tbody>
+      </table></div>
+    </div>
+
+    <div class="panel" id="tc-panel" hidden>
+      <h2>Trade charts <span class="muted" id="tc-note"></span></h2>
+      <canvas id="tc-eq"></canvas>
+      <div class="tc-bar">
+        <select id="tc-filter">
+          <option value="all">All trades</option><option value="win">Winners</option><option value="loss">Losers</option>
+          <option value="BUY_CE">Calls (CE)</option><option value="BUY_PE">Puts (PE)</option>
+        </select>
+        <select id="tc-order">
+          <option value="time">Newest first</option><option value="best">Biggest gain first</option><option value="worst">Biggest loss first</option><option value="long">Longest first</option>
+        </select>
+        <button id="tc-prev">◀ Previous</button><button id="tc-next">Next ▶</button>
+        <span class="seg" id="tc-view"><button data-v="trade" class="on">Trade</button><button data-v="day">Full day</button></span>
+      </div>
+      <div class="tc-grid">
+        <div class="tc-list" id="tc-list"></div>
+        <div>
+          <div id="tc-title" class="muted" style="margin-bottom:6px"></div>
+          <canvas id="tc-chart"></canvas>
+          <div class="muted" style="margin-top:6px">
+            <span class="lg" style="background:var(--accent)"></span>Supertrend (13, 2)<span class="lg" style="background:var(--s2)"></span>Supertrend (13, 4)<span style="margin-left:14px"></span>▲ entry · ● exit. Markers sit on the candle whose close triggered them. Hover for prices.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>All trades <span class="muted" id="trades-note"></span></h2>
+      <div class="tablewrap"><table>
+        <thead><tr>
+          <th data-sort="entry_time">Entry time</th><th data-sort="underlying">Index</th><th data-sort="side">Suggestion</th>
+          <th data-sort="trend" class="c-bb">Trend</th><th data-sort="confirmed" class="c-bb">Confirmed</th><th data-sort="tradingsymbol">Contract</th>
+          <th data-sort="qty" class="num">Qty</th><th data-sort="entry_premium" class="num">Entry ₹</th><th data-sort="exit_premium" class="num">Exit ₹</th>
+          <th data-sort="exit_reason">Exit</th><th data-sort="exit_time">Exit time</th>
+          <th data-sort="hold_minutes" class="num">Held</th><th data-sort="pnl" class="num">P&amp;L (₹)</th><th data-sort="pnl_pct" class="num">P&amp;L %</th>
+        </tr></thead>
+        <tbody id="trades"></tbody>
+      </table></div>
+    </div>
+
+    <div class="panel warn">
+      <h2>How to read this, and what it leaves out</h2>
+      <ul id="assumptions"></ul>
+      <p class="muted" id="skipped"></p>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let data = null;
+
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const inr = (v, d = 2) => {
+  const s = Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+  return (v < 0 ? "-" : "") + "₹" + s;
+};
+const signed = v => (v > 0 ? "+" : "") + inr(v);
+const cls = v => v > 0 ? "tgt" : v < 0 ? "sl" : "";
+const when = iso => iso.slice(5, 16).replace("T", " ");
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function cell(text, className) { return el("td", className, text); }
+
+function stat(label, value, className, big) {
+  const d = el("div", "stat" + (big ? " big" : ""));
+  d.append(el("b", className || "", value), el("span", "", label));
+  return d;
+}
+
+// Sorting of the trades table: click a heading to sort by it, click again to reverse. Newest entry first to begin with.
+let sortKey = "entry_time", sortDesc = true;
+function sortedTrades() {
+  const dir = sortDesc ? -1 : 1;
+  const val = t => { const v = t[sortKey]; return typeof v === "boolean" ? Number(v) : v; };
+  return [...data.trades].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;                       // missing values always sort last
+    if (y == null) return -1;
+    const c = typeof x === "string" ? x.localeCompare(y) : x - y;
+    return c * dir || a.entry_time.localeCompare(b.entry_time) * -1;   // ties: newest first
+  });
+}
+document.addEventListener("click", e => {
+  const th = e.target.closest("th[data-sort]");
+  if (!th || !data) return;
+  const key = th.dataset.sort;
+  if (key === sortKey) sortDesc = !sortDesc;
+  else { sortKey = key; sortDesc = !["entry_time", "underlying", "side", "tradingsymbol", "exit_reason", "exit_time"].includes(key) ? true : false; }
+  render();
+});
+
+function render() {
+  const s = data.summary;
+  $("empty").hidden = true; $("content").hidden = false;
+
+  const p = data.params;
+  const common = "Last " + data.days + " days (" + data.trading_days + " trading sessions, " + data.period.from.slice(0, 10) + " to " +
+    data.period.to.slice(0, 10) + "), " + data.lots + " lots per trade, " + p.underlyings.join(", ") + " on " + p.candle_minutes + "-min candles. ";
+  const reRun = strategy === "st2" ? "python -m optalerts.backtest_st2 --days " + data.days + " --lots " + data.lots + " --candle-minutes " + MINUTES
+                                   : "python -m optalerts.backtest --days " + data.days + " --lots " + data.lots + " --candle-minutes " + MINUTES;
+  $("intro").textContent = common + (strategy === "st2"
+    ? "Dual Supertrend(" + p.st2_period + "): both " + p.st2_fast_mult + " and " + p.st2_slow_mult + " green = hold a call, both red = hold a put, they disagree = flat. " +
+      "Enters when the state changes, exits when it no longer matches, squares off before the close."
+    : "Bollinger(" + p.bb_period + ", " + p.bb_std + ") + RSI(" + p.rsi_period + ") " + p.rsi_oversold + "/" + p.rsi_overbought +
+      (p.supertrend ? ", Supertrend(" + p.st_period + ", " + p.st_mult + ") trend filter" : ", no trend filter") +
+      (p.confirm_candle ? ", confirmed by a red/green " + p.confirm_minutes + "-min candle" : ", no confirmation candle") + ". ") +
+    " Run " + data.generated_at.replace("T", " ") + ". Re-run: " + reRun;
+  $("cmd").textContent = reRun;
+  document.body.classList.toggle("st2", strategy === "st2");
+
+  const cards = $("cards"); cards.replaceChildren();
+  cards.append(
+    stat("Total profit / loss", signed(s.total_pnl), cls(s.total_pnl), true),
+    stat("Trades (" + s.wins + " won, " + s.losses + " lost" + (s.flat ? ", " + s.flat + " flat" : "") + ")", String(s.trades)),
+    stat("Win rate", s.win_rate.toFixed(1) + "%"),
+    stat("Profit factor (gross win ÷ gross loss)", s.profit_factor === null ? "–" : s.profit_factor.toFixed(2)),
+    stat("Average win", signed(s.avg_win), "tgt"),
+    stat("Average loss", signed(s.avg_loss), "sl"),
+    stat("Max drawdown", inr(-s.max_drawdown), s.max_drawdown > 0 ? "sl" : ""),
+    strategy === "st2"
+      ? stat("Exits: signal flip / end of day", (s.by_exit.SIGNAL || 0) + " / " + (s.by_exit.EOD || 0))
+      : stat("Exits: target / stop / end of day", s.by_exit.TARGET + " / " + s.by_exit.STOP + " / " + s.by_exit.EOD),
+  );
+
+  $("eq-note").textContent = "(after each exit, all indices combined" + (plainVariant() ? "; dashed = Bollinger + RSI only" : "") + ")";
+  renderComparison();
+
+  const bi = $("by-index"); bi.replaceChildren();
+  for (const r of data.by_index) {
+    const tr = el("tr");
+    tr.append(cell(r.name), cell(r.trades, "num"), cell(r.wins, "num"), cell(r.win_rate.toFixed(1) + "%", "num"),
+              cell(signed(r.pnl), "num " + cls(r.pnl)));
+    bi.appendChild(tr);
+  }
+
+  const tb = $("trades"); tb.replaceChildren();
+  $("trades-note").textContent = "(" + data.trades.length + ", each trade is " + data.lots + " lots; click a column heading to sort)";
+  document.querySelectorAll("th[data-sort]").forEach(th => {
+    const on = th.dataset.sort === sortKey;
+    th.classList.toggle("on", on); th.classList.toggle("desc", on && sortDesc);
+  });
+  for (const t of sortedTrades()) {
+    const tr = el("tr");
+    tr.append(cell(when(t.entry_time)), cell(t.underlying));
+    const tdSide = el("td"); tdSide.appendChild(el("span", "badge " + t.side, t.side === "BUY_CE" ? "BUY CE" : "BUY PE"));
+    tr.append(tdSide, cell(t.trend == null ? "–" : (t.trend > 0 ? "UP ↑" : "DOWN ↓"), "c-bb " + (t.trend > 0 ? "tgt" : t.trend < 0 ? "sl" : "")),
+      cell(t.confirmed ? "✓ " + p.confirm_minutes + "-min" : "–", "c-bb " + (t.confirmed ? "tgt" : "")),
+      cell(t.tradingsymbol),
+      cell(t.qty + " (" + t.lots + "×" + t.lot_size + ")", "num"),
+      cell(inr(t.entry_premium), "num"), cell(inr(t.exit_premium), "num"));
+    const tdExit = el("td"); tdExit.appendChild(el("span", "tag " + t.exit_reason, t.exit_reason === "EOD" ? "END OF DAY" : t.exit_reason === "SIGNAL" ? "SIGNAL FLIP" : t.exit_reason));
+    tr.append(tdExit, cell(when(t.exit_time)), cell(t.hold_minutes + " min", "num"),
+      cell(signed(t.pnl), "num " + cls(t.pnl)), cell((t.pnl_pct > 0 ? "+" : "") + t.pnl_pct.toFixed(1) + "%", "num " + cls(t.pnl)));
+    tb.appendChild(tr);
+  }
+
+  const ul = $("assumptions"); ul.replaceChildren();
+  for (const a of data.assumptions) ul.appendChild(el("li", "", a));
+  const sk = Object.entries(data.skipped || {});
+  const names = { no_time_to_exit: "signal on the last candle of the day, no time to exit",
+                  no_option_data: "no option price at the entry candle", no_entry_candle: "no index candle at the entry time", no_option_contract: "no matching option contract",
+                  no_exit_price: "no option price at exit" };
+  $("skipped").textContent = data.signals_total + (strategy === "st2" ? " positions opened by the signal" : " setups found") +
+    (p.confirm_candle ? "; " + (data.unconfirmed || 0) + " dropped because the " + p.confirm_minutes + "-min confirmation candle had the wrong colour" : "") +
+    "; " + s.trades + " became trades." +
+    (sk.length ? " Skipped: " + sk.map(([k, v]) => v + " (" + (names[k] || k) + ")").join(", ") + "." : "");
+
+  drawEquity();
+}
+
+// The unfiltered Bollinger + RSI variant, for the dashed comparison curve (none when it IS the current one).
+function plainVariant() {
+  const v = (data.variants || []).find(x => !x.supertrend && !x.confirm);
+  return v && !v.current ? v : null;
+}
+
+function renderComparison() {
+  const vs = data.variants || [], panel = $("cmp-panel");
+  panel.hidden = vs.length < 2;
+  if (vs.length < 2) return;
+  const avg = sm => sm.trades ? sm.total_pnl / sm.trades : 0;
+  const pf = v => v === null ? "–" : v.toFixed(2);
+
+  const head = $("cmp-head"); head.replaceChildren();
+  const hr = el("tr"); hr.append(el("th", "", "Metric"));
+  for (const v of vs) hr.append(el("th", "num" + (v.current ? " cur" : ""), v.label + (v.current ? " (current)" : "")));
+  head.appendChild(hr);
+
+  // [label, text for a variant, number used to colour it (null = no colour)]
+  const rows = [
+    ["Setups found", v => v.signals_total, null],
+    ["Dropped: confirmation candle had the wrong colour", v => v.confirm ? v.unconfirmed : "–", null],
+    ["Trades taken", v => v.summary.trades, null],
+    ["Total profit / loss", v => signed(v.summary.total_pnl), v => v.summary.total_pnl],
+    ["Average per trade", v => signed(avg(v.summary)), v => avg(v.summary)],
+    ["Win rate", v => v.summary.win_rate.toFixed(1) + "% (" + v.summary.wins + " of " + v.summary.trades + ")", null],
+    ["Profit factor", v => pf(v.summary.profit_factor), null],
+    ["Max drawdown", v => inr(-v.summary.max_drawdown), null],
+  ];
+  const tb = $("cmp"); tb.replaceChildren();
+  for (const [label, text, num] of rows) {
+    const tr = el("tr");
+    tr.append(cell(label));
+    for (const v of vs) tr.append(cell(String(text(v)), "num" + (num ? " " + cls(num(v)) : "") + (v.current ? " cur" : "")));
+    tb.appendChild(tr);
+  }
+  const fewest = Math.min(...vs.map(v => v.summary.trades));
+  $("cmp-note").textContent =
+    "Every column trades the same market; the filters only ever remove setups. Fewer trades makes the total loss smaller almost by " +
+    "construction, so compare the average per trade instead. The thinnest column has only " + fewest + " trade" + (fewest === 1 ? "" : "s") +
+    ", far too few to say whether a filter picks better trades.";
+}
+
+// Market-time x position: overnight and weekend gaps are squeezed out so the curves line up by session. The session
+// runs from the earliest to the latest time of day in the data (NSE 09:15-15:30 at least, MCX until late evening).
+const minuteOfDay = t => +t.slice(11, 13) * 60 + +t.slice(14, 16);
+function marketX(t, dayIdx, m0, span) {
+  const m = Math.min(span, Math.max(0, minuteOfDay(t) - m0));
+  return dayIdx.get(t.slice(0, 10)) * span + m;
+}
+
+function drawEquity() {
+  if (!data) return;
+  const cv = $("eq"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+  const plain = plainVariant();
+  const base = plain ? plain.equity : [];
+  if (!data.equity.length && !base.length) return;
+
+  const up = cssVar("--ce"), down = cssVar("--pe"), grid = cssVar("--line"), text = cssVar("--muted");
+  const dayIdx = new Map([...new Set([...data.equity, ...base].map(p => p.t.slice(0, 10)))].sort().map((d, i) => [d, i]));
+  const mins = [...data.equity, ...base].map(p => minuteOfDay(p.t));
+  const m0 = Math.min(555, ...mins), span = Math.max(930, ...mins) - m0;
+  const withX = arr => arr.map(p => ({ x: marketX(p.t, dayIdx, m0, span), pnl: p.pnl, t: p.t }));
+  const main = withX(data.equity), other = withX(base);
+  const all = [...main, ...other];
+  const x0 = Math.min(...all.map(p => p.x)) - 5, x1 = Math.max(...all.map(p => p.x)) + 5;
+  const L = 8, R = 78, T = 10, B = 22, pw = W - L - R, ph = H - T - B;
+  let lo = Math.min(0, ...all.map(p => p.pnl)), hi = Math.max(0, ...all.map(p => p.pnl));
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const X = v => L + (v - x0) / (x1 - x0) * pw;
+  const Y = v => T + (hi - v) / (hi - lo) * ph;
+
+  g.strokeStyle = grid; g.fillStyle = text; g.lineWidth = 1; g.textAlign = "left";
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+    g.fillText(inr(v, 0), L + pw + 6, y + 4);
+  }
+  // day separators + labels
+  g.textAlign = "center";
+  for (const [d, i] of dayIdx) {
+    const x = X(i * span);
+    if (i > 0) { g.strokeStyle = grid; g.setLineDash([2, 3]); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = text; g.fillText(d.slice(5), Math.max(L + 18, x + 22), H - 6);
+  }
+  g.strokeStyle = text; g.setLineDash([4, 3]);                      // the break-even line
+  g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(L + pw, Y(0)); g.stroke(); g.setLineDash([]);
+
+  const trace = (pts, color, width, dash, fill) => {
+    if (!pts.length) return;
+    const path = [{ x: pts[0].x - 1, pnl: 0 }, ...pts];            // every curve starts from zero
+    if (fill) {
+      g.beginPath(); g.moveTo(X(path[0].x), Y(0));
+      path.forEach(p => g.lineTo(X(p.x), Y(p.pnl)));
+      g.lineTo(X(path[path.length - 1].x), Y(0)); g.closePath();
+      g.globalAlpha = 0.12; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+    }
+    g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.beginPath();
+    path.forEach((p, i) => i ? g.lineTo(X(p.x), Y(p.pnl)) : g.moveTo(X(p.x), Y(p.pnl)));
+    g.stroke(); g.setLineDash([]);
+    const last = path[path.length - 1];
+    g.fillStyle = color; g.beginPath(); g.arc(X(last.x), Y(last.pnl), 3.5, 0, Math.PI * 2); g.fill();
+  };
+  trace(other, text, 1.6, [6, 4], false);                            // Bollinger + RSI only (comparison)
+  const finalMain = main.length ? main[main.length - 1].pnl : 0;
+  trace(main, finalMain >= 0 ? up : down, 2.2, [], true);
+}
+
+window.addEventListener("resize", drawEquity);
+window.addEventListener("themechange", drawEquity);
+
+// ---------------------------------------------------------------- trade charts (Strategy 2, NIFTY, one year, index points)
+let tc = null, tcList = [], tcSel = null, tcView = "trade", tcHover = null;
+const tcPts = v => (v > 0 ? "+" : "") + v.toFixed(2) + " pts";
+
+function loadTradeCharts() {
+  $("tc-panel").hidden = true;
+  if (strategy !== "st2" || MINUTES !== 5) return;   // the year-long points run is on 5-minute candles
+  fetch("/api/trade-charts", { cache: "no-store" }).then(r => r.json()).then(d => {
+    if (!d || !d.trades || !d.candles) return;
+    tc = d; $("tc-panel").hidden = false; tcFill();
+  }).catch(() => {});
+}
+
+function tcFill() {
+  const f = $("tc-filter").value, o = $("tc-order").value;
+  let L = tc.trades.map((t, id) => ({ ...t, id }));
+  if (f === "win") L = L.filter(t => t.points > 0);
+  else if (f === "loss") L = L.filter(t => t.points < 0);
+  else if (f !== "all") L = L.filter(t => t.side === f);
+  const key = { time: t => -t.entry_i, best: t => -t.points, worst: t => t.points, long: t => -(t.exit_i - t.entry_i) }[o];
+  L.sort((a, b) => key(a) - key(b));
+  tcList = L;
+  if (!L.some(t => t.id === tcSel)) tcSel = L.length ? L[0].id : null;
+  const s = tc.summary;
+  $("tc-note").textContent = "(" + tc.index + ", " + tc.trading_days + " sessions, 5-minute candles, " + s.trades + " trades, " + tcPts(s.net_points) +
+    " net, in index points; showing " + L.length + ")";
+  const box = $("tc-list"); box.replaceChildren();
+  for (const t of L) {
+    const r = el("div", "tc-row" + (t.id === tcSel ? " on" : ""));
+    const left = el("span"); left.append(el("span", "badge " + t.side, t.side === "BUY_CE" ? "CE" : "PE"), document.createTextNode(" " + when(t.entry_time)));
+    r.append(left, el("span", cls(t.points), tcPts(t.points)));
+    r.onclick = () => { tcSel = t.id; tcFill(); };
+    r.dataset.id = t.id;
+    box.appendChild(r);
+  }
+  const on = box.querySelector(".on"); if (on) on.scrollIntoView({ block: "nearest" });
+  const i = L.findIndex(t => t.id === tcSel);
+  $("tc-prev").disabled = i <= 0; $("tc-next").disabled = i < 0 || i >= L.length - 1;
+  drawTcEquity(); drawTcChart();
+}
+
+function tcRange(t) {
+  const C = tc.candles;
+  if (tcView === "day") {
+    const day = C[t.entry_i][0].slice(0, 10);
+    let a = t.entry_i, b = t.exit_i;
+    while (a > 0 && C[a - 1][0].slice(0, 10) === day) a--;
+    while (b < C.length - 1 && C[b + 1][0].slice(0, 10) === day) b++;
+    return [a, b];
+  }
+  return [Math.max(0, t.entry_i - 20), Math.min(C.length - 1, t.exit_i + 12)];
+}
+
+function sizeCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+  return { g, W, H };
+}
+
+function drawTcChart() {
+  const t = tcSel == null ? null : tc.trades[tcSel];
+  const { g, W, H } = sizeCanvas($("tc-chart"));
+  if (!t) { $("tc-title").textContent = "No trade matches this filter."; return; }
+  $("tc-title").textContent = (t.side === "BUY_CE" ? "BUY CE" : "BUY PE") + " · in " + when(t.entry_time) + " at " + t.entry.toFixed(2) + " · out " + when(t.exit_time) +
+    " at " + t.exit.toFixed(2) + " (" + (t.exit_reason === "EOD" ? "end of day" : "signal flip") + ") · " + tcPts(t.points) + " · held " +
+    (t.exit_i - t.entry_i + 1) * 5 + " min";
+  const C = tc.candles, [a, b] = tcRange(t), n = b - a + 1;
+  const up = cssVar("--ce"), down = cssVar("--pe"), grid = cssVar("--line"), text = cssVar("--muted"), fg = cssVar("--text");
+  const fast = cssVar("--accent"), slow = cssVar("--s2");
+  const L = 8, R = 62, T = 10, B = 22, pw = W - L - R, ph = H - T - B;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = a; i <= b; i++) {
+    lo = Math.min(lo, C[i][3]); hi = Math.max(hi, C[i][2]);
+    for (const k of [5, 6]) if (C[i][k] != null && C[i][k] > C[i][3] - 400 && C[i][k] < C[i][2] + 400) { lo = Math.min(lo, C[i][k]); hi = Math.max(hi, C[i][k]); }
+  }
+  const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const step = pw / n, X = i => L + (i - a + 0.5) * step, Y = v => T + (hi - v) / (hi - lo) * ph;
+  g.strokeStyle = grid; g.fillStyle = text; g.lineWidth = 1; g.textAlign = "left";
+  for (let k = 0; k <= 5; k++) {
+    const v = lo + (hi - lo) * k / 5, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); g.fillText(v.toFixed(0), L + pw + 6, y + 4);
+  }
+  g.textAlign = "center";
+  const every = Math.max(1, Math.ceil(n / 10));
+  for (let i = a; i <= b; i += every) g.fillText(C[i][0].slice(tcView === "day" ? 11 : 5, 16).replace("T", " "), X(i), H - 6);
+  // shade the time the position was held
+  g.globalAlpha = 0.1; g.fillStyle = t.points >= 0 ? up : down;
+  g.fillRect(X(t.entry_i) - step / 2, T, (t.exit_i - t.entry_i + 1) * step, ph); g.globalAlpha = 1;
+  // Supertrend lines
+  for (const [k, color] of [[5, fast], [6, slow]]) {
+    g.strokeStyle = color; g.lineWidth = 1.6; g.beginPath(); let pen = false;
+    for (let i = a; i <= b; i++) {
+      const v = C[i][k];
+      if (v == null || v < lo || v > hi) { pen = false; continue; }
+      pen ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)); pen = true;
+    }
+    g.stroke();
+  }
+  // candles
+  const bw = Math.max(1, Math.min(10, step * 0.65));
+  for (let i = a; i <= b; i++) {
+    const [, o, h, l, c] = C[i], color = c >= o ? up : down, x = X(i);
+    g.strokeStyle = g.fillStyle = color; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, Y(h)); g.lineTo(x, Y(l)); g.stroke();
+    g.fillRect(x - bw / 2, Math.min(Y(o), Y(c)), bw, Math.max(1, Math.abs(Y(o) - Y(c))));
+  }
+  // entry and exit markers, plus every other trade in view drawn fainter
+  const mark = (tr, strong) => {
+    if (tr.entry_i < a || tr.exit_i > b) return;
+    const col = tr.points >= 0 ? up : down;
+    g.globalAlpha = strong ? 1 : 0.45; g.strokeStyle = col; g.fillStyle = col; g.lineWidth = strong ? 1.6 : 1;
+    g.setLineDash([4, 3]); g.beginPath(); g.moveTo(X(tr.entry_i), Y(tr.entry)); g.lineTo(X(tr.exit_i), Y(tr.exit)); g.stroke(); g.setLineDash([]);
+    const ex = X(tr.entry_i), ey = Y(tr.entry), r = strong ? 6 : 4;
+    g.beginPath(); tr.side === "BUY_CE" ? (g.moveTo(ex, ey - r), g.lineTo(ex - r, ey + r), g.lineTo(ex + r, ey + r)) : (g.moveTo(ex, ey + r), g.lineTo(ex - r, ey - r), g.lineTo(ex + r, ey - r));
+    g.closePath(); g.fill();
+    g.beginPath(); g.arc(X(tr.exit_i), Y(tr.exit), strong ? 4.5 : 3, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+  };
+  if (tcView === "day") tc.trades.forEach(tr => { if (tr !== t) mark(tr, false); });
+  mark(t, true);
+  g.textAlign = "left"; g.fillStyle = fg;
+  const lab = (v, dy) => { const y = Y(v); g.fillText(v.toFixed(2), L + pw + 6, y + dy); };
+  g.fillStyle = t.points >= 0 ? up : down; lab(t.entry, -4); lab(t.exit, 11);
+  // crosshair readout
+  if (tcHover != null && tcHover >= a && tcHover <= b) {
+    const [tt, o, h, l, c] = C[tcHover], x = X(tcHover);
+    g.strokeStyle = cssVar("--crosshair"); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    const s = tt.replace("T", " ") + "  O " + o + "  H " + h + "  L " + l + "  C " + c;
+    g.fillStyle = fg; g.textAlign = "left"; g.fillText(s, L + 4, T + 12);
+  }
+}
+
+function drawTcEquity() {
+  const { g, W, H } = sizeCanvas($("tc-eq"));
+  let sum = 0;
+  const pts = tc.trades.map((t, id) => ({ id, y: (sum += t.points) }));
+  const up = cssVar("--ce"), down = cssVar("--pe"), grid = cssVar("--line"), text = cssVar("--muted");
+  const L = 8, R = 62, T = 8, B = 16, pw = W - L - R, ph = H - T - B;
+  let lo = Math.min(0, ...pts.map(p => p.y)), hi = Math.max(0, ...pts.map(p => p.y));
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const X = i => L + i / Math.max(1, pts.length - 1) * pw, Y = v => T + (hi - v) / (hi - lo) * ph;
+  g.strokeStyle = grid; g.fillStyle = text; g.textAlign = "left";
+  for (let k = 0; k <= 2; k++) { const v = lo + (hi - lo) * k / 2; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(v.toFixed(0), L + pw + 6, Y(v) + 4); }
+  g.fillText("cumulative index points, trade by trade (click to pick a trade)", L + 4, H - 3);
+  g.strokeStyle = text; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(L + pw, Y(0)); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = pts[pts.length - 1].y >= 0 ? up : down; g.lineWidth = 1.8; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(X(i), Y(p.y)) : g.moveTo(X(i), Y(p.y))); g.stroke();
+  if (tcSel != null) {
+    g.fillStyle = cssVar("--accent"); g.beginPath(); g.arc(X(tcSel), Y(pts[tcSel].y), 4.5, 0, Math.PI * 2); g.fill();
+  }
+  $("tc-eq").onclick = e => {
+    const r = $("tc-eq").getBoundingClientRect();
+    const i = Math.round((e.clientX - r.left - L) / pw * (pts.length - 1));
+    tcSel = Math.max(0, Math.min(pts.length - 1, i));
+    $("tc-filter").value = "all"; tcFill();
+  };
+}
+
+$("tc-filter").onchange = $("tc-order").onchange = () => tcFill();
+const tcStep = d => { const i = tcList.findIndex(t => t.id === tcSel); if (i >= 0 && tcList[i + d]) { tcSel = tcList[i + d].id; tcFill(); } };
+$("tc-prev").onclick = () => tcStep(-1); $("tc-next").onclick = () => tcStep(1);
+$("tc-view").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  tcView = b.dataset.v; document.querySelectorAll("#tc-view button").forEach(x => x.classList.toggle("on", x === b)); drawTcChart();
+};
+$("tc-chart").addEventListener("mousemove", e => {
+  if (tcSel == null) return;
+  const cv = $("tc-chart"), r = cv.getBoundingClientRect(), [a, b] = tcRange(tc.trades[tcSel]);
+  const step = (cv.clientWidth - 70) / (b - a + 1);
+  tcHover = Math.max(a, Math.min(b, a + Math.floor((e.clientX - r.left - 8) / step)));
+  drawTcChart();
+});
+$("tc-chart").addEventListener("mouseleave", () => { tcHover = null; if (tcSel != null) drawTcChart(); });
+window.addEventListener("resize", () => { if (tc && !$("tc-panel").hidden) { drawTcEquity(); drawTcChart(); } });
+window.addEventListener("themechange", () => { if (tc && !$("tc-panel").hidden) { drawTcEquity(); drawTcChart(); } });
+
+const STRATS = [{ key: "bbrsi", label: "Strategy 1 · Bollinger + RSI" }, { key: "st2", label: "Strategy 2 · Dual Supertrend" }];
+let MINUTES = [3, 5].includes(+location.hash.split("-")[1]) ? +location.hash.split("-")[1] : 5;   // backtest candle size (live app stays 5)
+const wanted = location.hash.slice(1).split("-")[0];
+let strategy = STRATS.some(x => x.key === wanted) ? wanted : "bbrsi";
+
+function renderSwitch() {
+  const seg = $("seg"); seg.replaceChildren();
+  for (const x of STRATS) {
+    const b = el("button", x.key === strategy ? "on" : "");
+    b.append(el("span", "dot " + x.key), document.createTextNode(x.label));
+    b.onclick = () => { strategy = x.key; setHash(); renderSwitch(); load(); };
+    seg.appendChild(b);
+  }
+  const sm = $("seg-min"); sm.replaceChildren();
+  for (const m of [5, 3]) {
+    const b = el("button", m === MINUTES ? "on" : "", m + "-min candles");
+    b.onclick = () => { MINUTES = m; setHash(); renderSwitch(); load(); };
+    sm.appendChild(b);
+  }
+}
+function setHash() { location.hash = strategy + (MINUTES === 5 ? "" : "-" + MINUTES); }
+
+function load() {
+  fetch("/api/backtest?minutes=" + MINUTES + "&strategy=" + strategy, { cache: "no-store" })
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.summary) { data = d; $("empty").hidden = true; render(); loadTradeCharts(); }
+      else {
+        data = null; $("content").hidden = true; $("empty").hidden = false;
+        $("tc-panel").hidden = true;
+        $("cmd").textContent = (strategy === "st2" ? "python -m optalerts.backtest_st2" : "python -m optalerts.backtest") + " --days 7 --lots 2 --candle-minutes " + MINUTES;
+      }
+    })
+    .catch(() => { $("content").hidden = true; $("empty").hidden = false; });
+}
+
+renderSwitch();
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsRec · Suggestions</title>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding:14px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:19px; margin:0; }
+  nav a { color:var(--muted); text-decoration:none; margin-right:14px; padding-bottom:4px; }
+  nav a.active { color:var(--text); border-bottom:2px solid var(--accent); }
+  .banner { background:var(--banner-bg); color:var(--banner-text); padding:8px 24px; font-size:13px; border-bottom:1px solid var(--line); }
+  .controls { padding:16px 24px 6px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; color:var(--muted); }
+  select, label { color:var(--text); }
+  select { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:inherit; }
+  .muted { color:var(--muted); }
+  .tgt { color:var(--ce); } .sl { color:var(--pe); }
+  .note { padding:4px 24px 14px; color:var(--muted); font-size:12px; max-width:1100px; }
+
+  /* one block per strategy */
+  .strat-section { padding:0 24px 10px; }
+  .strat-head { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:10px;
+                padding:14px 18px; margin:6px 0 10px; display:flex; gap:18px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+  .strat-head h2 { margin:6px 0 4px; font-size:17px; }
+  .strat-head p { margin:0; color:var(--muted); font-size:13px; max-width:780px; }
+  .pills { display:flex; gap:8px; flex-wrap:wrap; }
+  .pill { background:var(--inset); border:1px solid var(--line); border-radius:8px; padding:6px 12px; min-width:82px; text-align:center; }
+  .pill b { display:block; font-size:18px; font-variant-numeric:tabular-nums; }
+  .pill span { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .list { padding-bottom:10px; }
+  .empty { padding:26px; text-align:center; color:var(--muted); background:var(--card); border:1px dashed var(--line); border-radius:10px; }
+
+  .badge { padding:2px 8px; border-radius:10px; font-weight:600; font-size:12px; white-space:nowrap; }
+  .badge.BUY_CE { background:var(--ce-bg); color:var(--ce); }
+  .badge.BUY_PE { background:var(--pe-bg); color:var(--pe); }
+  .badge.EXIT { background:var(--inset); color:var(--muted); border:1px solid var(--line); }
+
+  .tfs { margin:0 0 10px; }
+  .head.pair { grid-template-columns:20px 190px 100px 110px minmax(160px,1fr) 150px 210px; }
+  .state { padding:1px 8px; border-radius:4px; font-size:12px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .state.live { color:var(--s2); border-color:var(--s2); }
+  .head .sub { display:block; font-size:11px; color:var(--muted); }
+  .item.win { border-left:4px solid var(--ce); } .item.loss { border-left:4px solid var(--pe); } .item.flat { border-left:4px solid var(--line); }
+  .badge.DONE { background:var(--inset); color:var(--muted); border:1px solid var(--line); }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:8px; margin-bottom:8px; overflow:hidden; }
+  .head { width:100%; display:grid; grid-template-columns:20px 150px 100px 110px minmax(180px,1fr) 110px 90px; gap:12px; align-items:center;
+          padding:10px 14px; background:none; border:0; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
+  .head:hover { background:var(--code-bg); }
+  .chev { color:var(--muted); transition:transform .15s; display:inline-block; }
+  .item.open .chev { transform:rotate(90deg); }
+  .item.open .head { border-bottom:1px solid var(--line); }
+  .head .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .body { display:grid; grid-template-columns:minmax(300px,1fr) minmax(340px,1.2fr); }
+  .body[hidden] { display:none; }
+  .detail { padding:4px 18px 10px; }
+  .grp { padding:10px 0; border-bottom:1px solid var(--line); }
+  .grp:last-child { border-bottom:none; }
+  .grp h3 { margin:0 0 6px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:500; }
+  .kv { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
+  .kv span:first-child { color:var(--muted); }
+  .kv span:last-child { font-variant-numeric:tabular-nums; text-align:right; }
+  .chartbox { padding:12px 16px; border-left:1px solid var(--line); }
+  .chartbox canvas { width:100%; height:330px; display:block; }
+  .chartbox .cap { color:var(--muted); font-size:12px; margin-top:6px; }
+  @media (max-width:900px) { .body { grid-template-columns:1fr; } .chartbox { border-left:none; border-top:1px solid var(--line); }
+                             .head, .head.pair { grid-template-columns:20px 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="brand">Options<span>Rec</span></h1>
+  <nav><a href="/chart">Live charts</a><a href="/" class="active">Suggestions</a><a href="/paper">Paper trading</a><a href="/backtest">Backtesting</a><a href="/strategy">Strategy setup</a></nav>
+  <span class="muted" id="updated">loading…</span>
+</header>
+<div class="banner">Suggestions only. This app never places or executes any trade. Decide and trade yourself, at your own risk.</div>
+
+<div class="controls">
+  <span>Show:</span>
+  <select id="f-und"><option value="">All indices</option></select>
+  <select id="f-side">
+    <option value="">All</option>
+    <option value="BUY_CE">CE only</option>
+    <option value="BUY_PE">PE only</option>
+  </select>
+  <label><input type="checkbox" id="f-today"> Today only</label>
+</div>
+<div class="note">Click a suggestion to open its details and a chart. Option ₹ levels are estimates (assumed delta, no theta), not guarantees. Suggestions only.</div>
+
+<div id="sections"></div>
+
+<script>
+let data = [];
+let cfg = null;
+let seeded = false;
+let shownById = {};              // rows currently listed (paired Strategy 2 trades included), by id
+(location.hash.slice(1).split(",")).forEach(x => { const k = x.slice(0, -1), v = +x.slice(-1); if (k in { bbrsi: 1, st2: 1 } && [1, 5].includes(v)) window.__tf0 = Object.assign(window.__tf0 || {}, { [k]: v }); });
+const open = new Set();          // ids of expanded suggestions, kept across the 5-second refresh
+const candlesBy = {};            // underlying -> candles, fetched when a suggestion of that index is opened
+const $ = id => document.getElementById(id);
+const fmt = (v, d = 2) => (v === null || v === undefined) ? "–" : Number(v).toFixed(d);
+const inr = v => v == null ? "–" : "₹" + fmt(v);
+const todayStr = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD local
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const strategyOf = r => r.strategy || "bbrsi";               // the lane key: "st2" is the 5-minute lane, "st2@1" the 1-minute lane
+const baseOf = r => strategyOf(r).split("@")[0];
+const minutesOf = r => +(strategyOf(r).split("@")[1] || 5);
+const laneKey = (base, m) => m === 5 ? base : base + "@" + m;
+const tfBy = Object.assign({ bbrsi: 5, st2: 5 }, window.__tf0 || {});                            // the candle-size tab selected in each strategy section
+const isExit = r => r.action === "EXIT";
+
+// The two strategies. Section text is filled from the live settings so it never disagrees with the engine.
+const STRATS = [
+  { key: "bbrsi", tag: "Strategy 1", title: "Bollinger + RSI",
+    blurb: (c, m) => "Mean reversion on " + m + "-minute candles: a close outside the Bollinger Band (" + c.bb_period + ", " + c.bb_std +
+      ") with RSI(" + c.rsi_period + ") below " + c.rsi_oversold + " or above " + c.rsi_overbought + (c.supertrend ? ", taken only with the Supertrend(" +
+      c.st_period + ", " + c.st_mult + ") trend" : "") + ". Every alert carries a stop and a target." },
+  { key: "st2", tag: "Strategy 2", title: "Dual Supertrend",
+    blurb: (c, m) => "Trend following on " + m + "-minute candles: Supertrend(" + c.st2_period + ", " + c.st2_fast_mult + ") and (" + c.st2_period + ", " +
+      c.st2_slow_mult + ") both green → buy a call, both red → buy a put, they disagree → exit. No fixed stop or target." },
+];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function kv(label, value, cls) { const d = el("div", "kv"); d.append(el("span", "", label), el("span", cls || "", value)); return d; }
+function group(title, ...rows) { const g = el("div", "grp"); g.appendChild(el("h3", "", title)); g.append(...rows); return g; }
+const sideName = s => s === "BUY_CE" ? "CE" : "PE";
+const hm = t => t.slice(11, 16);
+const alertAt = r => r.created_at || r.candle_time;
+const sgn = (v, d = 2) => (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(d);
+const cls = v => v > 0 ? "tgt" : v < 0 ? "sl" : "";
+
+// Strategy 2 writes an ENTER alert and, later, an EXIT alert. Show each completed trade as ONE row: the entry carries its exit.
+// An entry with no exit yet is an open trade. An exit whose entry is not in the list stays a row of its own.
+function pairTrades(rows) {
+  const asc = [...rows].sort((a, b) => a.id - b.id), openBy = {}, out = [];
+  for (const r of asc) {
+    if (!isExit(r)) { const t = { ...r, trade: true, exit: null }; openBy[r.underlying] = t; out.push(t); continue; }
+    const t = openBy[r.underlying];
+    if (t && t.side === r.side) { t.exit = r; delete openBy[r.underlying]; } else out.push(r);
+  }
+  return out.reverse();
+}
+// Strategy 1 has no exit alert: its trade ends at its stop / target / end of day, which the paper trade records.
+const REASON = { TARGET: "target hit", STOP: "stop hit", EOD: "end of day", SIGNAL: "signal" };
+function candleStart(iso, r) {                        // the candle a time falls in, in the same form the stored candles use
+  const m = minutesOf(r), mm = Math.floor(+iso.slice(14, 16) / m) * m;
+  return iso.slice(0, 14) + String(mm).padStart(2, "0") + ":00";
+}
+function paperExit(r) {
+  const p = r.paper;
+  if (!p || p.status !== "CLOSED" || !p.closed_at) return null;
+  return { spot: p.exit_spot, option_ltp: p.exit_premium, created_at: p.closed_at, candle_time: candleStart(p.closed_at, r),
+           note: REASON[p.exit_reason] || p.exit_reason || "closed", fromPaper: true };
+}
+const asTrade = r => ({ ...r, trade: true, exit: paperExit(r) });
+// result of a paired trade: option premium and index points (a CE gains when the index rises, a PE when it falls)
+function result(t) {
+  if (!t.exit) return null;
+  const dir = t.side === "BUY_CE" ? 1 : -1, pts = t.exit.spot == null ? null : (t.exit.spot - t.spot) * dir;
+  const p = t.paper && t.paper.status === "CLOSED" ? t.paper : null;           // the paper fills (with slippage) when there is a paper trade
+  const inP = p ? p.entry_premium : t.option_ltp, outP = p ? p.exit_premium : t.exit.option_ltp;
+  const prem = inP != null && outP != null ? outP - inP : null;
+  return { pts, prem, pct: prem != null && inP ? prem / inP * 100 : null, inP, outP, net: p ? p.pnl_net : null };
+}
+const badgeText = r => isExit(r) ? "EXIT " + sideName(r.side) : "BUY " + sideName(r.side);
+
+function detail(r) {
+  const d = el("div", "detail");
+  const contract = group("Contract",
+    kv("Option", r.tradingsymbol || "no contract found"),
+    kv("Strike", r.strike == null ? "–" : fmt(r.strike, 0)),
+    kv("Expiry", r.expiry || "–"),
+    kv(isExit(r) ? "Premium at exit alert" : "Premium at alert", inr(r.option_ltp)));
+  if (r.trade) {                                       // a Strategy 2 trade: entry, exit and result in one place
+    const x = r.exit, res = result(r), s2 = baseOf(r) === "st2";
+    const levels = s2 ? [] : [group("Levels (on " + r.underlying + ")",
+        kv("Target", fmt(r.target_spot), "tgt"), kv("Stop", fmt(r.stop_spot), "sl"),
+        kv("Risk : reward", r.risk_reward == null ? "–" : r.risk_reward.toFixed(2)))];
+    d.append(contract,
+      group("Entry (on " + r.underlying + ")",
+        kv("Action", "Buy a " + sideName(r.side)), kv("Why", s2 ? (r.note || "–") : "Bollinger " + (r.side === "BUY_CE" ? "lower" : "upper") + " band close, RSI " + fmt(r.rsi, 1)),
+        kv("Index price", fmt(r.spot)), kv("Premium at alert", inr(r.option_ltp)),
+        ...(s2 ? [kv("Supertrend fast / slow line", fmt(r.st_fast) + " / " + fmt(r.st_slow))] : []),
+        kv("Candle", r.candle_time.replace("T", " ")), kv("Alert sent", r.created_at.replace("T", " "))),
+      ...levels,
+      x ? group("Exit",
+        kv("Why", x.note || "–"), kv("Index price", x.spot == null ? "–" : fmt(x.spot)), kv(x.fromPaper ? "Premium at exit" : "Premium at alert", inr(x.option_ltp)),
+        kv(x.fromPaper ? "Closed" : "Alert sent", x.created_at.replace("T", " ")))
+        : group("Exit", kv("Status", r.paper && r.paper.status === "OPEN" ? "still open" : "no paper trade followed this alert"),
+                ...(s2 ? [kv("Exit rule", "when the two Supertrends disagree"), kv("Fixed stop / target", "none")] : [])),
+      x ? group("Result",
+        ...(res.pts == null ? [] : [kv("Index points", sgn(res.pts) + " pts", cls(res.pts))]),
+        kv("Option premium", res.prem == null ? "–" : sgn(res.prem) + " per unit (" + sgn(res.pct, 1) + "%)", cls(res.prem)),
+        ...(res.net == null ? [] : [kv("Paper P&L after charges", sgn(res.net, 0).replace(/^([+-])/, "$1₹"), cls(res.net))]),
+        kv("Held", Math.round((new Date(x.created_at) - new Date(r.created_at)) / 60000) + " min")) : "");
+    return d;
+  }
+  if (baseOf(r) === "st2") {
+    d.append(contract, group("Signal (on " + r.underlying + ")",
+      kv("Action", isExit(r) ? "Exit the " + sideName(r.side) + " position" : "Enter a " + sideName(r.side) + " position"),
+      kv("Why", r.note || "–"),
+      kv("Index price", fmt(r.spot)),
+      kv("Supertrend fast / slow line", fmt(r.st_fast) + " / " + fmt(r.st_slow)),
+      kv("Exit rule", "when the two Supertrends disagree"),
+      kv("Fixed stop / target", "none"),
+      kv("Candle", r.candle_time.replace("T", " ")),
+      kv("Alert sent", r.created_at.replace("T", " "))));
+    return d;
+  }
+  const ce = r.side === "BUY_CE";
+  d.append(
+    contract,
+    group("Levels (on " + r.underlying + ")",
+      kv("Entry (index)", fmt(r.spot)),
+      kv("Target", fmt(r.target_spot) + (r.target_premium == null ? "" : "  →  option ~" + inr(r.target_premium)), "tgt"),
+      kv("Stop", fmt(r.stop_spot) + (r.stop_premium == null ? "" : "  →  option ~" + inr(r.stop_premium)), "sl"),
+      kv("Risk : reward", r.risk_reward == null ? "–" : r.risk_reward.toFixed(2))),
+    group("Setup",
+      kv("Bollinger lower / mid / upper", fmt(r.bb_lower) + " / " + fmt(r.bb_mid) + " / " + fmt(r.bb_upper)),
+      kv("RSI", fmt(r.rsi, 1) + (ce ? " (oversold)" : " (overbought)")),
+      kv("Supertrend", r.trend == null ? "filter off" : (r.trend > 0 ? "UP ↑" : "DOWN ↓") + (r.st_line == null ? "" : " (line " + fmt(r.st_line) + ")"),
+         r.trend > 0 ? "tgt" : r.trend < 0 ? "sl" : ""),
+      kv("Candle", r.candle_time.replace("T", " ")),
+      kv("Alert sent", r.created_at.replace("T", " "))),
+  );
+  return d;
+}
+
+// Mini chart: the stored candles around the signal candle, with entry / target / stop (strategy 1) or entry / exit (strategy 2).
+function drawMini(cv, r) {
+  const candles = candlesBy[candleKey(r)], st2 = baseOf(r) === "st2";
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+  const up = cssVar("--ce"), down = cssVar("--pe"), grid = cssVar("--line"), text = cssVar("--muted"), accent = cssVar("--accent");
+  const i = candles ? candles.findIndex(c => c.t === r.candle_time) : -1;
+  if (i < 0) {
+    g.fillStyle = text; g.textAlign = "center";
+    g.fillText(candles ? "No stored candles around this time." : "Loading candles…", W / 2, H / 2);
+    return;
+  }
+  const x = r.trade && r.exit && r.exit.spot != null ? r.exit : null, xi = x ? candles.findIndex(c => c.t === x.candle_time) : -1;
+  const view = candles.slice(Math.max(0, i - 30), Math.min(candles.length, Math.max(i, xi) + 26));
+  const si = view.findIndex(c => c.t === r.candle_time), ei = x ? view.findIndex(c => c.t === x.candle_time) : -1;
+  const L = 6, R = 62, T = 10, B = 20, pw = W - L - R, ph = H - T - B, step = pw / view.length, bw = Math.max(1, step * 0.65);
+  const levels = (st2 ? [r.spot, ...(x ? [x.spot] : [])] : [r.spot, r.target_spot, r.stop_spot, ...(x ? [x.spot] : [])]).filter(v => v != null);
+  const lo0 = Math.min(...view.map(c => c.l), ...levels), hi0 = Math.max(...view.map(c => c.h), ...levels);
+  const pad = (hi0 - lo0) * 0.06 || 1, lo = lo0 - pad, hi = hi0 + pad;
+  const X = k => L + k * step + step / 2, Y = v => T + (hi - v) / (hi - lo) * ph;
+
+  g.strokeStyle = grid; g.fillStyle = text; g.lineWidth = 1; g.textAlign = "left";
+  for (let k = 0; k <= 3; k++) {
+    const v = lo + (hi - lo) * k / 3, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+    g.fillText(v.toFixed(0), L + pw + 6, y + 4);
+  }
+  g.globalAlpha = 0.12; g.fillStyle = accent; g.fillRect(X(si) - step / 2, T, step, ph); if (ei >= 0) g.fillRect(X(ei) - step / 2, T, step, ph); g.globalAlpha = 1;   // the signal candle's column
+  if (!st2) {                                                                                                 // Bollinger bands (strategy 1)
+    for (const key of ["bb_upper", "bb_mid", "bb_lower"]) {
+      g.strokeStyle = accent; g.lineWidth = 1; g.setLineDash(key === "bb_mid" ? [4, 3] : []); g.beginPath(); let pen = false;
+      view.forEach((c, k) => { const v = c[key]; if (v == null) { pen = false; return; } pen ? g.lineTo(X(k), Y(v)) : g.moveTo(X(k), Y(v)); pen = true; });
+      g.stroke(); g.setLineDash([]);
+    }
+  }
+  view.forEach((c, k) => {
+    const col = c.c >= c.o ? up : down;
+    g.strokeStyle = g.fillStyle = col;
+    g.beginPath(); g.moveTo(X(k), Y(c.h)); g.lineTo(X(k), Y(c.l)); g.stroke();
+    g.fillRect(X(k) - bw / 2, Y(Math.max(c.o, c.c)), bw, Math.max(1, Math.abs(Y(c.o) - Y(c.c))));
+  });
+  const line = (v, col, label, from = si) => {
+    if (v == null) return;
+    g.strokeStyle = col; g.lineWidth = 1.2; g.setLineDash([6, 4]);
+    g.beginPath(); g.moveTo(X(from), Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = col; g.textAlign = "right"; g.fillText(label, L + pw - 3, Y(v) - 4);
+  };
+  if (st2) { line(r.spot, text, isExit(r) ? "Exit" : "Entry"); if (ei >= 0) line(x.spot, text, "Exit", ei); }
+  else { line(r.target_spot, up, "Target"); line(r.stop_spot, down, "Stop"); line(r.spot, text, "Entry"); }
+  if (!st2 && ei >= 0) line(x.spot, text, "Exit", ei);
+  const ce = r.side === "BUY_CE", c0 = view[si], sz = 6;
+  g.fillStyle = g.strokeStyle = ce ? up : down;
+  if (isExit(r)) {                                  // an exit is a ring on the candle, an entry a triangle
+    g.lineWidth = 2; g.beginPath(); g.arc(X(si), Y(c0.c), 7, 0, Math.PI * 2); g.stroke();
+  } else {
+    g.beginPath();
+    if (ce) { const y = Y(c0.l) + 5; g.moveTo(X(si), y); g.lineTo(X(si) - sz, y + sz * 1.6); g.lineTo(X(si) + sz, y + sz * 1.6); }
+    else    { const y = Y(c0.h) - 5; g.moveTo(X(si), y); g.lineTo(X(si) - sz, y - sz * 1.6); g.lineTo(X(si) + sz, y - sz * 1.6); }
+    g.closePath(); g.fill();
+  }
+  const u = cfg && cfg.underlyings ? cfg.underlyings.find(x => x.name === r.underlying) : null;     // e.g. GOLD, or its futures contract
+  if (ei >= 0) {                                    // the exit: a ring on its candle, joined to the entry by a line coloured by the outcome
+    const res = result(r), col = res.pts >= 0 ? up : down;
+    g.strokeStyle = col; g.lineWidth = 1.6; g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(X(si), Y(r.spot)); g.lineTo(X(ei), Y(x.spot)); g.stroke(); g.setLineDash([]);
+    g.lineWidth = 2; g.beginPath(); g.arc(X(ei), Y(view[ei].c), 7, 0, Math.PI * 2); g.stroke();
+  }
+  const label = r.underlying + (u && u.contract && u.contract !== r.underlying ? " · " + u.contract : "") + " · " + minutesOf(r) + "-min";
+  g.fillStyle = cssVar("--text"); g.font = "600 12px -apple-system, system-ui, sans-serif"; g.textAlign = "center";
+  g.fillText(label, L + pw / 2, H - 5);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+  g.fillStyle = text;
+  g.fillText(view[0].t.slice(5, 16).replace("T", " "), L + 40, H - 5);
+  g.fillText(view[view.length - 1].t.slice(11, 16), L + pw - 14, H - 5);
+}
+
+const candleKey = r => r.underlying + "@" + minutesOf(r);
+async function ensureCandles(r, force) {
+  const key = candleKey(r);
+  if (candlesBy[key] && !force) return;
+  try {
+    const res = await fetch("/api/candles?underlying=" + encodeURIComponent(r.underlying) + "&minutes=" + minutesOf(r), { cache: "no-store" });
+    if (res.ok) candlesBy[key] = await res.json();
+  } catch (e) { /* the chart shows its loading text */ }
+}
+
+function drawOpen() {
+  document.querySelectorAll(".item.open canvas").forEach(cv => {
+    const r = shownById[cv.dataset.id] || data.find(x => String(x.id) === cv.dataset.id);
+    if (r) drawMini(cv, r);
+  });
+}
+
+async function toggle(r, item) {
+  const isOpen = !open.has(r.id);
+  isOpen ? open.add(r.id) : open.delete(r.id);
+  item.classList.toggle("open", isOpen);
+  item.querySelector(".head").setAttribute("aria-expanded", String(isOpen));
+  item.querySelector(".body").hidden = !isOpen;
+  if (isOpen) {
+    drawMini(item.querySelector("canvas"), r);
+    await ensureCandles(r, true);
+    drawMini(item.querySelector("canvas"), r);
+  }
+}
+
+function pill(label, value, color) {
+  const p = el("div", "pill"); const b = el("b", "", String(value)); if (color) b.style.color = color;
+  p.append(b, el("span", "", label)); return p;
+}
+
+function buildSections() {
+  const root = $("sections"); root.replaceChildren();
+  for (const s of STRATS) {
+    if (s.key === "st2" && cfg && cfg.st2_enabled === false) continue;
+    const sec = el("section", "strat-section");
+    sec.id = "sec-" + s.key;
+    const head = el("div", "strat-head"); head.style.setProperty("--c", cssVar(s.key === "st2" ? "--s2" : "--accent"));
+    const left = el("div");
+    const blurb = el("p", "", cfg ? s.blurb(cfg, tfBy[s.key]) : ""); blurb.id = "blurb-" + s.key;
+    left.append(el("span", "strat " + s.key, s.tag), el("h2", "", s.title), blurb);
+    const pills = el("div", "pills"); pills.id = "pills-" + s.key;
+    head.append(left, pills);
+    const tabs = el("div", "seg tfs"); tabs.id = "tabs-" + s.key;
+    const list = el("div", "list"); list.id = "list-" + s.key;
+    const empty = el("div", "empty", "No suggestions yet. They appear here when this strategy fires."); empty.id = "empty-" + s.key; empty.hidden = true;
+    sec.append(head, tabs, list, empty);
+    root.appendChild(sec);
+  }
+}
+
+function renderRow(r) {
+  const item = el("div", "item" + (open.has(r.id) ? " open" : ""));
+  const head = el("button", "head");
+  head.type = "button";
+  head.setAttribute("aria-expanded", String(open.has(r.id)));
+  const done = r.trade && r.exit;                  // a finished trade is no longer a "BUY": say it was exited
+  const badge = el("span", "badge " + (done ? "DONE" : isExit(r) ? "EXIT" : r.side), done ? "EXITED " + sideName(r.side) : badgeText(r));
+  const badgeBox = el("span"); badgeBox.appendChild(badge);
+  if (done) {
+    const o = result(r), v = o.net != null ? o.net : o.prem != null ? o.prem : o.pts;
+    item.classList.add(v > 0 ? "win" : v < 0 ? "loss" : "flat");
+  }
+  if (r.trade) {                                    // one row for the whole trade
+    head.classList.add("pair");
+    const x = r.exit, res = result(r);
+    const when = el("span", "", alertAt(r).slice(5, 16).replace("T", " ") + (x ? " → " + hm(alertAt(x)) : ""));
+    const stateBox = el("span"), live = r.paper && r.paper.status === "OPEN";
+    stateBox.appendChild(x ? el("span", "state", x.fromPaper ? x.note : "closed") : live || baseOf(r) === "st2" ? el("span", "state live", "open") : el("span", "state", "alert only"));
+    const money = el("span", "num");
+    if (!x) money.textContent = inr(r.option_ltp);
+    else if (res.prem == null) money.textContent = res.pts == null ? inr(r.option_ltp) : sgn(res.pts) + " pts";
+    else { money.append(document.createTextNode(inr(res.inP) + " → " + inr(res.outP)));
+           const sub = el("span", "sub " + cls(res.prem), sgn(res.prem) + " (" + sgn(res.pct, 1) + "%)" + (res.pts == null ? "" : " · " + sgn(res.pts, 0) + " pts")); money.appendChild(sub); }
+    head.append(el("span", "chev", "▸"), when, el("span", "", r.underlying), badgeBox,
+                el("span", "", r.tradingsymbol || "no contract found"), stateBox, money);
+  } else head.append(el("span", "chev", "▸"), el("span", "", r.candle_time.slice(5, 16).replace("T", " ")), el("span", "", r.underlying), badgeBox,
+              el("span", "", r.tradingsymbol || "no contract found"), el("span", "muted", r.expiry ? "exp " + r.expiry.slice(5) : "–"),
+              el("span", "num", inr(r.option_ltp)));
+  head.addEventListener("click", () => toggle(r, item));
+
+  const body = el("div", "body");
+  body.hidden = !open.has(r.id);
+  const box = el("div", "chartbox"), cv = el("canvas");
+  cv.dataset.id = String(r.id);
+  box.append(cv, el("div", "cap", "Stored " + r.underlying + " candles around the signal. Shaded = signal candle" +
+    (baseOf(r) === "st2" ? "; dashed line = the index price at the alert." : "; dashed lines = entry, target, stop.")));
+  body.append(detail(r), box);
+  item.append(head, body);
+  return item;
+}
+
+function render() {
+  const side = $("f-side").value, und = $("f-und").value, onlyToday = $("f-today").checked, today = todayStr();
+  shownById = {};
+  for (const s of STRATS) {
+    const list = $("list-" + s.key);
+    if (!list) continue;
+    const m = tfBy[s.key], lane = laneKey(s.key, m);
+    const raw = data.filter(r => strategyOf(r) === lane);
+    const tabs = $("tabs-" + s.key); tabs.replaceChildren();
+    for (const tf of (cfg && cfg.timeframes) || [5, 1]) {
+      const n = data.filter(r => strategyOf(r) === laneKey(s.key, tf) && !isExit(r)).length;
+      const b = el("button", tf === m ? "on" : "", tf + "-min candles · " + n);
+      b.onclick = () => { tfBy[s.key] = tf; location.hash = Object.entries(tfBy).map(([k, v]) => k + v).join(","); render(); };
+      tabs.appendChild(b);
+    }
+    $("blurb-" + s.key).textContent = cfg ? s.blurb(cfg, m) : "";
+    const mine = s.key === "st2" ? pairTrades(raw) : raw.map(asTrade);
+    const entries = mine.filter(r => !isExit(r));
+    const pills = $("pills-" + s.key); pills.replaceChildren();
+    if (s.key === "st2") {
+      pills.append(pill("Trades", entries.length), pill("Open", entries.filter(r => !r.exit).length),
+        pill("Today", mine.filter(r => r.candle_time.startsWith(today)).length),
+        pill("BUY CE", entries.filter(r => r.side === "BUY_CE").length, cssVar("--ce")),
+        pill("BUY PE", entries.filter(r => r.side === "BUY_PE").length, cssVar("--pe")));
+    } else {
+      pills.append(pill("Suggestions", mine.length), pill("Open", mine.filter(r => r.paper && r.paper.status === "OPEN").length), pill("Today", mine.filter(r => r.candle_time.startsWith(today)).length),
+        pill("BUY CE", mine.filter(r => r.side === "BUY_CE").length, cssVar("--ce")),
+        pill("BUY PE", mine.filter(r => r.side === "BUY_PE").length, cssVar("--pe")));
+    }
+    const shown = mine.filter(r => (!side || r.side === side) && (!und || r.underlying === und) && (!onlyToday || r.candle_time.startsWith(today)));
+    shown.forEach(r => { shownById[String(r.id)] = r; });
+    list.replaceChildren(...shown.map(renderRow));
+    $("empty-" + s.key).hidden = shown.length > 0;
+  }
+  drawOpen();
+}
+
+async function load() {
+  try {
+    const res = await fetch("/api/signals", { cache: "no-store" });
+    data = await res.json();
+    if (!seeded) { seeded = true; if (location.hash === "#open") data.forEach(r => open.add(r.id)); }   // /#open expands everything
+    const sel = $("f-und"), have = new Set([...sel.options].map(o => o.value));
+    for (const u of [...new Set(data.map(r => r.underlying))].sort()) {
+      if (!have.has(u)) { const o = document.createElement("option"); o.value = u; o.textContent = u; sel.appendChild(o); }
+    }
+    // keep the charts of open suggestions current
+    const openRows = new Map(data.filter(r => open.has(r.id)).map(r => [candleKey(r), r]));
+    await Promise.all([...openRows.values()].map(r => ensureCandles(r, true)));
+    $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+    render();
+  } catch (e) {
+    $("updated").textContent = "server unreachable";
+  }
+}
+
+window.addEventListener("resize", drawOpen);
+window.addEventListener("themechange", () => { buildSections(); render(); });
+for (const id of ["f-und", "f-side", "f-today"]) $(id).addEventListener("change", render);
+
+(async function init() {
+  try { cfg = await (await fetch("/api/config", { cache: "no-store" })).json(); } catch (e) { cfg = null; }
+  buildSections();
+  load();
+  setInterval(load, 5000);
+})();
+</script>
+</body>
+</html>

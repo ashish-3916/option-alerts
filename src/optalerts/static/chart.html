@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsRec · Live charts</title>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, system-ui, sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  nav a { color:var(--muted); text-decoration:none; margin-right:14px; padding-bottom:4px; }
+  nav a.active { color:var(--text); border-bottom:2px solid var(--accent); }
+  .banner { background:var(--banner-bg); color:var(--banner-text); padding:8px 24px; font-size:13px; border-bottom:1px solid var(--line); }
+  .panel { padding:8px 24px 6px; }
+  .bar { padding:10px 0 4px; display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  .name { font-size:16px; font-weight:700; letter-spacing:.02em; min-width:96px; }
+  .contract { display:block; font-size:11px; font-weight:500; letter-spacing:0; color:var(--muted); }
+  .price { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .chg { font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); }
+  .legend { font-size:12px; color:var(--muted); min-height:20px; padding-bottom:4px; font-variant-numeric:tabular-nums; }
+  canvas { width:100%; height:440px; display:block; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+  .empty { padding:30px; text-align:center; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:8px; }
+  #panels { padding-bottom:24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="brand">Options<span>Rec</span></h1>
+  <nav><a href="/chart" class="active">Live charts</a><a href="/">Suggestions</a><a href="/paper">Paper trading</a><a href="/backtest">Backtesting</a><a href="/strategy">Strategy setup</a></nav>
+  <span class="muted" id="updated">loading…</span>
+  <label class="muted"><input type="checkbox" id="sr-toggle" checked> Support / resistance</label>
+</header>
+<div class="banner">Suggestions only. This app never places or executes any trade. Decide and trade yourself, at your own risk.</div>
+<div id="panels"></div>
+
+<script>
+// Canvas can't use CSS variables directly, so read them from the active theme and redraw on change.
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const palette = () => ({
+  up: cssVar("--ce"), down: cssVar("--pe"), grid: cssVar("--line"), text: cssVar("--muted"), bb: cssVar("--accent"),
+  rsi: cssVar("--rsi"), sep: cssVar("--sep"), bandFill: cssVar("--band-fill"), cross: cssVar("--crosshair"),
+});
+let C = palette();
+const MARGIN = { L: 8, R: 64, T: 12, B: 22, GAP: 16 };
+let cfg = null;
+let showSR = localStorage.getItem('sr') !== '0';
+const panels = [];
+
+const fmt = (v, d = 2) => (v === null || v === undefined) ? "–" : Number(v).toFixed(d);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function makePanel(name, contract) {
+  const root = el("section", "panel");
+  const bar = el("div", "bar");
+  const p = {
+    name, candles: [], signals: [], hover: -1,
+    price: el("span", "price", "–"), chg: el("span", "chg"), status: el("span", "muted"),
+    legend: el("div", "legend", "Hover the chart for candle details."),
+    cv: el("canvas"), empty: el("div", "empty", "No candles yet for " + name + ". Start the engine (python -m optalerts.main)."),
+  };
+  p.empty.hidden = true;
+  const label = el("span", "name", name);
+  if (contract && contract !== name) label.appendChild(el("span", "contract", contract));   // e.g. GOLD  GOLD26DECFUT
+  bar.append(label, p.price, p.chg, p.status);
+  root.append(bar, p.legend, p.cv, p.empty);
+  document.getElementById("panels").appendChild(root);
+
+  p.cv.addEventListener("mousemove", e => {
+    if (!p.candles.length) return;
+    const r = p.cv.getBoundingClientRect();
+    const step = (r.width - MARGIN.L - MARGIN.R) / p.candles.length;
+    const i = Math.floor((e.clientX - r.left - MARGIN.L) / step);
+    p.hover = (i >= 0 && i < p.candles.length) ? i : -1;
+    legend(p); draw(p);
+  });
+  p.cv.addEventListener("mouseleave", () => { p.hover = -1; legend(p); draw(p); });
+  return p;
+}
+
+function header(p) {
+  p.empty.hidden = p.candles.length > 0;
+  p.cv.hidden = p.candles.length === 0;
+  if (!p.candles.length) { p.price.textContent = "–"; p.chg.textContent = ""; p.status.textContent = ""; return; }
+  const last = p.candles[p.candles.length - 1];
+  p.price.textContent = fmt(last.c);
+  const ref = p.candles.length > 1 ? p.candles[p.candles.length - 2].c : last.o;
+  const d = last.c - ref, pct = ref ? d / ref * 100 : 0;
+  p.chg.textContent = (d >= 0 ? "+" : "") + fmt(d) + " (" + (d >= 0 ? "+" : "") + fmt(pct) + "%) vs prev candle";
+  p.chg.style.color = d >= 0 ? C.up : C.down;
+  p.status.textContent = last.closed ? "last candle closed " + last.t.slice(11, 16) : "candle forming since " + last.t.slice(11, 16);
+}
+
+function legend(p) {
+  if (p.hover < 0 || p.hover >= p.candles.length) { p.legend.textContent = "Hover the chart for candle details."; return; }
+  const c = p.candles[p.hover];
+  p.legend.textContent = c.t.replace("T", " ") + "   O " + fmt(c.o) + "  H " + fmt(c.h) + "  L " + fmt(c.l) + "  C " + fmt(c.c) +
+    "   BB " + fmt(c.bb_lower) + " / " + fmt(c.bb_mid) + " / " + fmt(c.bb_upper) + "   RSI " + fmt(c.rsi, 1) +
+    (cfg.supertrend && c.st_line != null ? "   ST " + fmt(c.st_line) + (c.st_dir > 0 ? " ↑" : " ↓") : "") + (c.closed ? "" : "   (forming)");
+}
+
+// Support / resistance, computed from the candles on screen (closed candles only):
+//  * swing levels: a candle whose high (low) is the highest (lowest) of the 5 candles either side is a swing point;
+//    swing points within 0.15% of each other are merged into one level, and more touches make a stronger level
+//  * previous trading day's high and low (PDH / PDL)
+// Levels above the last close are resistance, below are support. The 3 nearest each side are kept.
+function srLevels(candles) {
+  const done = candles.filter(c => c.closed);
+  if (done.length < 12) return [];
+  const last = done[done.length - 1].c, tol = last * 0.0015, K = 5, pts = [];
+  for (let i = K; i < done.length - K; i++) {
+    const win = done.slice(i - K, i + K + 1), c = done[i];
+    if (win.every(x => x.h <= c.h)) pts.push(c.h);
+    if (win.every(x => x.l >= c.l)) pts.push(c.l);
+  }
+  pts.sort((a, b) => a - b);
+  const clusters = [];
+  for (const p of pts) {
+    const cl = clusters[clusters.length - 1];
+    if (cl && p - cl.max <= tol) { cl.sum += p; cl.n++; cl.max = p; } else clusters.push({ sum: p, n: 1, max: p });
+  }
+  let swings = clusters.map(c => ({ price: c.sum / c.n, touches: c.n }));
+  const strong = swings.filter(x => x.touches >= 2);
+  if (strong.length >= 4) swings = strong;           // prefer levels the market has respected more than once
+
+  const out = [];
+  const days = [...new Set(done.map(c => c.t.slice(0, 10)))];
+  if (days.length >= 2) {                              // the last day is today (or the latest session)
+    const prev = done.filter(c => c.t.slice(0, 10) === days[days.length - 2]);
+    out.push({ price: Math.max(...prev.map(c => c.h)), label: "PDH", prior: true },
+             { price: Math.min(...prev.map(c => c.l)), label: "PDL", prior: true });
+  }
+  for (const s of swings) if (!out.some(o => Math.abs(o.price - s.price) <= tol)) out.push({ price: s.price, touches: s.touches });
+  for (const o of out) o.kind = o.price > last ? "R" : "S";
+  const near = kind => out.filter(o => o.kind === kind || o.prior).filter(o => o.kind === kind)
+    .sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last));
+  const keep = new Set([...near("R").filter(o => !o.prior).slice(0, 3), ...near("S").filter(o => !o.prior).slice(0, 3),
+                        ...out.filter(o => o.prior)]);
+  return out.filter(o => keep.has(o));
+}
+
+function draw(p) {
+  const { candles, signals, cv } = p;
+  if (!candles.length) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+
+  const { L, R, T, B, GAP } = MARGIN;
+  const plotW = W - L - R, plotH = H - T - B - GAP;
+  const priceH = Math.round(plotH * 0.70), rsiH = plotH - priceH;
+  const rsiTop = T + priceH + GAP;
+  const n = candles.length, step = plotW / n, bodyW = Math.max(1, step * 0.65);
+  const X = i => L + i * step + step / 2;
+
+  // latest suggestion inside the visible window: its stop/target get drawn
+  const idxMap = new Map(candles.map((c, i) => [c.t, i]));
+  const lastSig = signals.find(s => idxMap.has(s.candle_time) && s.stop_spot != null);
+
+  // price range (candles + bands + the levels)
+  let lo = Infinity, hi = -Infinity;
+  if (lastSig) { lo = Math.min(lastSig.stop_spot, lastSig.target_spot); hi = Math.max(lastSig.stop_spot, lastSig.target_spot); }
+  for (const c of candles) {
+    lo = Math.min(lo, c.l, c.bb_lower ?? Infinity, cfg.supertrend ? (c.st_line ?? Infinity) : Infinity);
+    hi = Math.max(hi, c.h, c.bb_upper ?? -Infinity, cfg.supertrend ? (c.st_line ?? -Infinity) : -Infinity);
+  }
+  const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+  const Y = v => T + (hi - v) / (hi - lo) * priceH;
+  const YR = v => rsiTop + (100 - v) / 100 * rsiH;
+
+  // grid + price axis
+  g.strokeStyle = C.grid; g.fillStyle = C.text; g.lineWidth = 1; g.textAlign = "left";
+  for (let k = 0; k <= 5; k++) {
+    const v = lo + (hi - lo) * k / 5, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + plotW, y); g.stroke();
+    g.fillText(v.toFixed(0), L + plotW + 6, y + 4);
+  }
+
+  // time labels + day separators
+  g.textAlign = "center";
+  const every = Math.max(1, Math.round(60 / step));
+  let lastLabelX = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const newDay = i > 0 && candles[i].t.slice(0, 10) !== candles[i - 1].t.slice(0, 10);
+    if (newDay) {
+      g.strokeStyle = C.sep; g.setLineDash([2, 3]);
+      g.beginPath(); g.moveTo(X(i) - step / 2, T); g.lineTo(X(i) - step / 2, rsiTop + rsiH); g.stroke();
+      g.setLineDash([]);
+    }
+    // skip a label that would overlap the previous one (e.g. a time label right next to a date label)
+    if ((newDay || i % every === 0) && X(i) - lastLabelX >= 46) {
+      g.fillStyle = C.text;
+      g.fillText(newDay ? candles[i].t.slice(5, 10) : candles[i].t.slice(11, 16), X(i), H - 6);
+      lastLabelX = X(i);
+    }
+  }
+
+  // Bollinger band fill + lines
+  const line = (key, y, color, dash, w) => {
+    g.strokeStyle = color; g.lineWidth = w; g.setLineDash(dash);
+    g.beginPath(); let pen = false;
+    for (let i = 0; i < n; i++) {
+      const v = candles[i][key];
+      if (v === null || v === undefined) { pen = false; continue; }
+      pen ? g.lineTo(X(i), y(v)) : g.moveTo(X(i), y(v)); pen = true;
+    }
+    g.stroke(); g.setLineDash([]);
+  };
+  g.fillStyle = C.bandFill; g.beginPath(); let started = false;
+  for (let i = 0; i < n; i++) { const v = candles[i].bb_upper; if (v == null) continue; started ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)); started = true; }
+  for (let i = n - 1; i >= 0; i--) { const v = candles[i].bb_lower; if (v == null) continue; g.lineTo(X(i), Y(v)); }
+  g.closePath(); g.fill();
+  line("bb_upper", Y, C.bb, [], 1); line("bb_lower", Y, C.bb, [], 1); line("bb_mid", Y, C.bb, [4, 3], 1);
+
+  // support / resistance: red above price, green below; dotted = previous day's high / low
+  if (showSR) {
+    g.lineWidth = 1; g.textAlign = "left";
+    for (const l of p.sr || []) {
+      if (l.price < lo || l.price > hi) continue;
+      const col = l.kind === "R" ? C.down : C.up, y = Y(l.price);
+      g.globalAlpha = 0.8; g.strokeStyle = col; g.setLineDash(l.prior ? [2, 3] : [8, 4]);
+      g.beginPath(); g.moveTo(L, y); g.lineTo(L + plotW, y); g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+      g.fillStyle = col;
+      g.fillText((l.label || l.kind) + " " + l.price.toFixed(0) + (l.touches > 1 ? " ×" + l.touches : ""), L + 4, y - 3);
+    }
+  }
+
+  // Supertrend line: green in an uptrend, red in a downtrend, broken where the trend flips
+  if (cfg.supertrend) {
+    g.lineWidth = 1.8;
+    for (let i = 1; i < n; i++) {
+      const a = candles[i - 1], b = candles[i];
+      if (a.st_line == null || b.st_line == null || a.st_dir !== b.st_dir) continue;
+      g.strokeStyle = b.st_dir > 0 ? C.up : C.down;
+      g.beginPath(); g.moveTo(X(i - 1), Y(a.st_line)); g.lineTo(X(i), Y(b.st_line)); g.stroke();
+    }
+  }
+
+  // candles
+  g.lineWidth = 1;
+  candles.forEach((c, i) => {
+    const col = c.c >= c.o ? C.up : C.down, x = X(i);
+    g.strokeStyle = g.fillStyle = col;
+    g.beginPath(); g.moveTo(x, Y(c.h)); g.lineTo(x, Y(c.l)); g.stroke();
+    const top = Y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(Y(c.o) - Y(c.c)));
+    if (!c.closed) g.globalAlpha = 0.55;
+    g.fillRect(x - bodyW / 2, top, bodyW, h);
+    g.globalAlpha = 1;
+  });
+
+  // suggestion markers
+  for (const s of signals) {
+    const i = idxMap.get(s.candle_time); if (i === undefined) continue;
+    const c = candles[i], x = X(i), ce = s.side === "BUY_CE", sz = Math.max(5, Math.min(9, step * 0.7));
+    g.fillStyle = ce ? C.up : C.down;
+    g.beginPath();
+    if (ce) { const y = Y(c.l) + 6; g.moveTo(x, y); g.lineTo(x - sz, y + sz * 1.6); g.lineTo(x + sz, y + sz * 1.6); }
+    else    { const y = Y(c.h) - 6; g.moveTo(x, y); g.lineTo(x - sz, y - sz * 1.6); g.lineTo(x + sz, y - sz * 1.6); }
+    g.closePath(); g.fill();
+    g.textAlign = "center"; g.fillText(ce ? "CE" : "PE", x, ce ? Y(c.l) + 6 + sz * 1.6 + 12 : Y(c.h) - 6 - sz * 1.6 - 4);
+  }
+
+  // stop / target of the latest suggestion, from its candle to the right edge
+  if (lastSig) {
+    const x0 = X(idxMap.get(lastSig.candle_time));
+    const level = (v, col, label) => {
+      g.strokeStyle = col; g.lineWidth = 1.2; g.setLineDash([6, 4]);
+      g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(L + plotW, Y(v)); g.stroke(); g.setLineDash([]);
+      g.fillStyle = col; g.textAlign = "right";
+      g.fillText(label + " " + v.toFixed(0), L + plotW - 4, Y(v) - 4);
+    };
+    level(lastSig.target_spot, C.up, "Target");
+    level(lastSig.stop_spot, C.down, "Stop");
+  }
+
+  // RSI pane
+  g.strokeStyle = C.grid; g.lineWidth = 1; g.strokeRect(L, rsiTop, plotW, rsiH);
+  g.fillStyle = "rgba(248,81,73,0.06)"; g.fillRect(L, YR(100), plotW, YR(cfg.rsi_overbought) - YR(100));
+  g.fillStyle = "rgba(46,160,67,0.06)"; g.fillRect(L, YR(cfg.rsi_oversold), plotW, YR(0) - YR(cfg.rsi_oversold));
+  g.setLineDash([3, 3]);
+  for (const lv of [cfg.rsi_oversold, 50, cfg.rsi_overbought]) {
+    g.strokeStyle = C.grid; g.beginPath(); g.moveTo(L, YR(lv)); g.lineTo(L + plotW, YR(lv)); g.stroke();
+  }
+  g.setLineDash([]);
+  g.fillStyle = C.text; g.textAlign = "left";
+  for (const lv of [cfg.rsi_oversold, 50, cfg.rsi_overbought]) g.fillText(lv, L + plotW + 6, YR(lv) + 4);
+  g.fillText("RSI " + cfg.rsi_period, L + 6, rsiTop + 12);
+  line("rsi", YR, C.rsi, [], 1.5);
+
+  // crosshair
+  if (p.hover >= 0 && p.hover < n) {
+    g.strokeStyle = C.cross; g.setLineDash([4, 3]);
+    g.beginPath(); g.moveTo(X(p.hover), T); g.lineTo(X(p.hover), rsiTop + rsiH); g.stroke(); g.setLineDash([]);
+  }
+}
+
+async function getJSON(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(url + " " + r.status);
+  return r.json();
+}
+
+async function load() {
+  try {
+    // one failing index must not blank the others
+    const [sigs, ...results] = await Promise.all([
+      getJSON("/api/signals"),
+      ...panels.map(p => getJSON("/api/candles?underlying=" + encodeURIComponent(p.name)).catch(() => null)),
+    ]);
+    panels.forEach((p, i) => {
+      if (results[i] === null) return;
+      p.candles = results[i];
+      p.sr = srLevels(p.candles);
+      p.signals = sigs.filter(s => s.underlying === p.name);
+      header(p);
+      draw(p);
+    });
+    document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("updated").textContent = "server unreachable";
+  }
+}
+
+document.getElementById("sr-toggle").checked = showSR;
+document.getElementById("sr-toggle").addEventListener("change", e => {
+  showSR = e.target.checked; localStorage.setItem("sr", showSR ? "1" : "0"); panels.forEach(draw);
+});
+window.addEventListener("resize", () => panels.forEach(draw));
+window.addEventListener("themechange", () => { C = palette(); panels.forEach(draw); });
+
+(async function init() {
+  cfg = await getJSON("/api/config");
+  for (const u of cfg.underlyings) panels.push(makePanel(u.name, u.contract));
+  load();
+  setInterval(load, 2000);
+})();
+</script>
+</body>
+</html>

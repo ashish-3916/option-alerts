@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsRec · Strategy setup</title>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.55 -apple-system, system-ui, sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  nav a { color:var(--muted); text-decoration:none; margin-right:14px; padding-bottom:4px; }
+  nav a.active { color:var(--text); border-bottom:2px solid var(--accent); }
+  .banner { background:var(--banner-bg); color:var(--banner-text); padding:8px 24px; font-size:13px; border-bottom:1px solid var(--line); }
+  main { max-width:900px; margin:0 auto; padding:24px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 20px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  p { margin:6px 0; }
+  ul { margin:6px 0; padding-left:20px; }
+  li { margin:4px 0; }
+  .muted { color:var(--muted); }
+  code, .v { background:var(--code-bg); border:1px solid var(--line); border-radius:4px; padding:1px 6px; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
+  .v { color:var(--accent); }
+  .rule { border-left:4px solid; padding:8px 14px; margin:10px 0; background:var(--inset); border-radius:0 6px 6px 0; }
+  .rule.ce { border-color:var(--ce); }
+  .rule.pe { border-color:var(--pe); }
+  .rule b.ce { color:var(--ce); } .rule b.pe { color:var(--pe); }
+  .flow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  .flow span { background:var(--inset); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  .flow i { color:var(--muted); font-style:normal; }
+  table { border-collapse:collapse; width:100%; }
+  td { padding:6px 8px; border-bottom:1px solid var(--line); }
+  td:first-child { color:var(--muted); width:45%; }
+  tr:last-child td { border-bottom:none; }
+  .part { margin:26px 0 10px; display:flex; align-items:center; gap:12px; }
+  .part h2 { margin:0; font-size:18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="brand">Options<span>Rec</span></h1>
+  <nav><a href="/chart">Live charts</a><a href="/">Suggestions</a><a href="/paper">Paper trading</a><a href="/backtest">Backtesting</a><a href="/strategy" class="active">Strategy setup</a></nav>
+</header>
+<div class="banner">Suggestions only. This app never places or executes any trade. Decide and trade yourself, at your own risk.</div>
+
+<main>
+  <section>
+    <h2>Two strategies run side by side</h2>
+    <p>Each one has its own alerts, its own simulated paper account and its own backtest, so their results never mix.</p>
+    <ul>
+      <li><span class="strat bbrsi">Strategy 1</span> <b>Bollinger + RSI</b>: mean reversion. Every alert has a stop and a target.</li>
+      <li class="s2-only"><span class="strat st2">Strategy 2</span> <b>Dual Supertrend</b>: trend following. Enters and exits on the two Supertrend lines; no fixed stop or target. Described at the bottom of this page.</li>
+    </ul>
+  </section>
+
+  <div class="part"><span class="strat bbrsi">Strategy 1</span><h2>Bollinger + RSI</h2></div>
+  <section>
+    <h2>How an alert is triggered</h2>
+    <div class="flow">
+      <span>Live ticks for each index (<b class="v" id="und-list">NIFTY, BANKNIFTY, SENSEX</b>)</span><i>→</i>
+      <span><b class="v" data-k="candle_minutes">5</b>-min candles</span><i>→</i>
+      <span>Bollinger Bands + RSI + Supertrend trend check on each <b>closed</b> candle</span><i>→</i>
+      <span>Signal</span><i>→</i>
+      <span>Nearest-expiry ATM option suggested</span>
+    </div>
+    <p class="muted">Only a <b>closed</b> candle is evaluated, never the candle still forming. So a signal appears when a 5-minute candle finishes (for example at 10:05, 10:10).</p>
+  </section>
+
+  <section>
+    <h2>Entry rules</h2>
+    <div class="rule ce">
+      <b class="ce">BUY CE</b> (expecting a bounce up)
+      <ul>
+        <li>The candle <b>closes below the lower Bollinger Band</b>, and</li>
+        <li>RSI(<span class="v" data-k="rsi_period">14</span>) is <b>below <span class="v" data-k="rsi_oversold">30</span></b> (oversold), and</li>
+        <li class="st-rule">Supertrend says <b>uptrend</b> (read on the candle before this one). In other words, buy a dip only in an uptrend.</li>
+        <li><b>Optional confirmation (currently <span class="cf-state">off</span>):</b> the <b>first <span class="v" data-k="confirm_minutes">1</span>-minute candle after it must be green</b> (close above open). The alert fires when that candle closes. A red or flat candle cancels the setup.</li>
+      </ul>
+    </div>
+    <div class="rule pe">
+      <b class="pe">BUY PE</b> (expecting a pullback down)
+      <ul>
+        <li>The candle <b>closes above the upper Bollinger Band</b>, and</li>
+        <li>RSI(<span class="v" data-k="rsi_period">14</span>) is <b>above <span class="v" data-k="rsi_overbought">70</span></b> (overbought), and</li>
+        <li class="st-rule">Supertrend says <b>downtrend</b> (read on the candle before this one). In other words, fade a rally only in a downtrend.</li>
+        <li><b>Optional confirmation (currently <span class="cf-state">off</span>):</b> the <b>first <span class="v" data-k="confirm_minutes">1</span>-minute candle after it must be red</b> (close below open). The alert fires when that candle closes. A green or flat candle cancels the setup.</li>
+      </ul>
+    </div>
+    <p>All conditions must hold together. <span class="st-rule">The Supertrend condition is a <b>trend filter</b>: it can only remove signals, never add them. It reads the candle before the signal because an extreme candle usually flips Supertrend itself.</span> The <b>confirmation candle</b> is a second filter of the same kind: the setup is still found on the closed 5-minute candle, but when it is on you wait for the next, finer candle to turn the right way before acting. The entry is that candle's close, so the alert comes about a minute later than without it, and the stop sits beyond the extremes of <b>both</b> candles. This is a <b>mean-reversion</b> setup: it bets that an extreme move stretches too far and snaps back toward the middle band.</p>
+  </section>
+
+  <section>
+    <h2>Indicator settings</h2>
+    <table>
+      <tr><td>Indices watched (each evaluated separately on its own index price)</td><td id="und-detail">NIFTY, BANKNIFTY, SENSEX</td></tr>
+      <tr><td>Candle size</td><td><span class="v" data-k="candle_minutes">5</span> minutes</td></tr>
+      <tr><td>Bollinger Bands</td><td>SMA(<span class="v" data-k="bb_period">20</span>) ± <span class="v" data-k="bb_std">2</span> standard deviations of the close</td></tr>
+      <tr><td>RSI</td><td>Wilder's RSI, period <span class="v" data-k="rsi_period">14</span></td></tr>
+      <tr><td>Supertrend trend filter</td><td><span class="v" id="st-state">on</span> ATR period <span class="v" data-k="st_period">10</span> &times; multiplier <span class="v" data-k="st_mult">3</span></td></tr>
+      <tr><td>Oversold / overbought thresholds</td><td><span class="v" data-k="rsi_oversold">30</span> / <span class="v" data-k="rsi_overbought">70</span></td></tr>
+      <tr><td>Confirmation candle (setting <code>CONFIRM_CANDLE</code>)</td><td><span class="v cf-state">off</span> candle size <span class="v" data-k="confirm_minutes">1</span> min (setting <code>CONFIRM_MINUTES</code>)</td></tr>
+      <tr><td>Strike rounding (ATM)</td><td id="steps">NIFTY 50, BANKNIFTY 100, SENSEX 100</td></tr>
+      <tr><td>Minimum history before any signal</td><td><span id="minbars">40</span> candles (the app loads the last 7 days of candles at start-up)</td></tr>
+    </table>
+    <p class="muted">Change these in the <code>.env</code> file, then restart the app and this dashboard.</p>
+  </section>
+
+  <section>
+    <h2>Which option is suggested</h2>
+    <ul>
+      <li><b>BUY CE signal</b> → the call (CE) option; <b>BUY PE signal</b> → the put (PE) option.</li>
+      <li><b>Expiry:</b> the nearest expiry that has not passed.</li>
+      <li><b>Strike:</b> at-the-money, meaning the index price rounded to that index's strike gap (NIFTY 50, BANKNIFTY 100, SENSEX 100). SENSEX options trade on the BSE (BFO); NIFTY and BANKNIFTY on the NSE (NFO).</li>
+      <li><b>Premium</b> shown on the Suggestions page is the option's last traded price at the moment the signal fired.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Suggested stop-loss and target</h2>
+    <p>Every suggestion also carries an exit idea, worked out when the signal fires:</p>
+    <ul>
+      <li><b>Target:</b> the <b>middle Bollinger Band</b>. This strategy bets on a snap-back toward the average, so the middle band is where that bet pays off.</li>
+      <li><b>Stop:</b> just beyond the signal candle's extreme. For BUY CE, below that candle's low. For BUY PE, above its high. A buffer of <span class="v" data-k="sl_buffer">0.25</span> &times; half the band width is added, so the stop gives more room when the market is volatile.</li>
+      <li><b>R:R</b> is the reward-to-risk ratio (distance to target &divide; distance to stop). Below 1.0, the setup risks more than it aims to gain.</li>
+      <li><b>Option levels (&#8377;)</b> are an <b>estimate</b>: the option is assumed to move <span class="v" data-k="option_delta">0.5</span> rupees per index point (a typical ATM delta). Time decay and volatility changes are ignored, so real premiums will differ, most of all on expiry day.</li>
+    </ul>
+    <p class="muted">The stop and target are measured on the index price; the option's own price is what you actually trade. Use the levels as a plan, and watch the real premium. Tune the buffer and delta with <code>SL_BUFFER</code> and <code>OPTION_DELTA</code> in <code>.env</code>.</p>
+  </section>
+
+  <section>
+    <h2>Behaviours worth knowing</h2>
+    <ul>
+      <li><b>Alerts are per index.</b> NIFTY, BANKNIFTY and SENSEX are checked independently, so they can fire at the same time or not at all.</li>
+      <li><b>One alert per excursion.</b> A suggestion fires on the <i>first</i> candle that meets the rule. If price keeps closing outside the band, no further alerts appear until it has come back inside and breaks out again.</li>
+      <li><b>No new suggestions near the open or close.</b> Entries are not suggested in the first and last <span class="v" data-k="no_trade_minutes">10</span> minutes of each market's session (NSE/BSE 09:15 and 15:30, MCX 09:00 and its close), for both strategies. Exits, such as Strategy 2's "exit" alert, are never held back. Paper trading is not restricted by this rule.</li>
+      <li><b>Quiet periods are normal.</b> Both conditions together are uncommon, so hours can pass with no suggestion.</li>
+      <li><b>No contract found.</b> If the matching option isn't in the instrument list, the signal is still logged without a contract.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What this setup does not do</h2>
+    <ul>
+      <li><b>Fixed exit levels only.</b> The stop and target do not trail, and there is no time-based exit. If neither is hit, you decide when to leave.</li>
+      <li><b>The trend filter is simple and lagging.</b> Supertrend only flips after price has crossed its line, so it can still allow a trade right at a turn, and it blocks many signals. Check the Backtesting tab for what it did to results.</li>
+      <li><b>Confirmation costs time.</b> Waiting for the confirming candle means a later entry, often at a slightly worse price, and it drops setups that would have worked. Compare the four variants on the Backtesting tab before relying on it.</li>
+      <li><b>No expiry-day or time-of-day handling.</b> Signals can fire at any time, including the last minutes of the session and on expiry day, when options decay fast.</li>
+      <li><b>Only briefly backtested.</b> The Backtesting tab covers the last 7 days, which is a small sample from one market phase. It is not evidence the rules will work going forward.</li>
+      <li><b>No orders.</b> Nothing is sent to a broker.</li>
+    </ul>
+  </section>
+
+  <div class="part s2-only"><span class="strat st2">Strategy 2</span><h2>Dual Supertrend</h2></div>
+  <section class="s2-only">
+    <h2>Rules</h2>
+    <p>Two Supertrend lines on the same <span class="v" data-k="candle_minutes">5</span>-minute chart: a <b>fast</b> one, ATR period <span class="v" data-k="st2_period">13</span> &times; <span class="v" data-k="st2_fast_mult">2</span>, and a <b>slow</b> one, ATR period <span class="v" data-k="st2_period">13</span> &times; <span class="v" data-k="st2_slow_mult">4</span>. Each is green (price above its line) or red (below). They are read on every <b>closed</b> candle.</p>
+    <div class="rule ce"><b class="ce">Both green</b> → <b>buy a call (CE)</b>, 2 lots in paper trading.</div>
+    <div class="rule pe"><b class="pe">Both red</b> → <b>buy a put (PE)</b>, 2 lots in paper trading.</div>
+    <div class="rule"><b>Colours differ</b> → <b>exit</b> the position if there is one. If there is none, nothing is placed.</div>
+    <div class="flow">
+      <span>Closed candle</span><i>→</i><span>Fast + slow Supertrend colours</span><i>→</i><span>State: both green / both red / differ</span><i>→</i><span>Enter, exit or do nothing</span>
+    </div>
+  </section>
+
+  <section class="s2-only">
+    <h2>How it behaves</h2>
+    <ul>
+      <li><b>It acts on a change.</b> An entry fires when the state <i>becomes</i> both green or both red, not on every candle while it stays that way. After an exit it waits for the next change.</li>
+      <li><b>Exit when they stop agreeing.</b> A CE closes as soon as either line turns red; a PE as soon as either turns green. If the state flips straight from both green to both red, it exits the call and buys the put on the same candle.</li>
+      <li><b>No fixed stop or target.</b> The signal itself is the exit, so a trade can give back a lot before the lines turn. The Paper trading and Backtesting pages show the result for this strategy separately.</li>
+      <li><b>Intraday only.</b> Paper positions are squared off a few minutes before the close, never carried overnight.</li>
+      <li><b>Same option choice as Strategy 1.</b> Nearest expiry, at-the-money strike, premium taken at the alert. Exit alerts show the premium at that moment.</li>
+      <li><b>Expect many flips.</b> In a sideways market the two lines disagree often, so this style loses small amounts repeatedly and earns in strong trends. Judge it on more than a week of data.</li>
+      <li><b>No orders.</b> Alerts and paper trades only; nothing is sent to a broker.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+fetch("/api/config", { cache: "no-store" })
+  .then(r => r.json())
+  .then(cfg => {
+    document.querySelectorAll("[data-k]").forEach(el => {
+      const v = cfg[el.dataset.k];
+      if (v !== undefined) el.textContent = v;
+    });
+    const names = cfg.underlyings.map(u => u.name);
+    document.getElementById("und-list").textContent = names.join(", ");
+    document.getElementById("und-detail").textContent = names.join(", ");
+    document.getElementById("steps").textContent = cfg.underlyings.map(u => u.name + " " + u.strike_step + " (" + u.option_exchange + ")").join(", ");
+    document.getElementById("st-state").textContent = cfg.supertrend ? "ON:" : "OFF:";
+    if (!cfg.supertrend) document.querySelectorAll(".st-rule").forEach(e => e.style.display = "none");
+    document.querySelectorAll(".cf-state").forEach(e => e.textContent = cfg.confirm_candle ? "ON" : "off");
+    if (cfg.st2_enabled === false) document.querySelectorAll(".s2-only").forEach(e => e.style.display = "none");
+    document.getElementById("minbars").textContent = Math.max(cfg.bb_period, cfg.rsi_period, cfg.st_period) * 2;
+  })
+  .catch(() => {});
+</script>
+</body>
+</html>

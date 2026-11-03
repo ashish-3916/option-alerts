@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptionsRec · Paper trading</title>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system, system-ui, sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  nav a { color:var(--muted); text-decoration:none; margin-right:14px; padding-bottom:4px; }
+  nav a.active { color:var(--text); border-bottom:2px solid var(--accent); }
+  .banner { background:var(--banner-bg); color:var(--banner-text); padding:8px 24px; font-size:13px; border-bottom:1px solid var(--line); }
+  main { padding:20px 24px 40px; max-width:1400px; margin:0 auto; }
+  .muted { color:var(--muted); }
+  .intro { margin:0 0 16px; color:var(--muted); }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 16px; min-width:150px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .stat.big { min-width:220px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin-bottom:16px; }
+  canvas { width:100%; height:220px; display:block; }
+  canvas[hidden] { display:none; }
+  .tablewrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tr:last-child td { border-bottom:none; }
+  .tgt { color:var(--ce); } .sl { color:var(--pe); }
+  .badge { padding:2px 8px; border-radius:10px; font-weight:600; font-size:12px; }
+  .badge.BUY_CE { background:var(--ce-bg); color:var(--ce); }
+  .badge.BUY_PE { background:var(--pe-bg); color:var(--pe); }
+  .tag { padding:1px 7px; border-radius:4px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
+  .tag.TARGET { color:var(--ce); border-color:var(--ce); }
+  .tag.STOP { color:var(--pe); border-color:var(--pe); }
+  .tag.SIGNAL { color:var(--s2); border-color:var(--s2); }
+  .switch { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:14px; }
+  tr.cur td { background:var(--code-bg); }
+  .empty { padding:24px; text-align:center; color:var(--muted); }
+  details summary { cursor:pointer; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="brand">Options<span>Rec</span></h1>
+  <nav><a href="/chart">Live charts</a><a href="/">Suggestions</a><a href="/paper" class="active">Paper trading</a><a href="/backtest">Backtesting</a><a href="/strategy">Strategy setup</a></nav>
+  <span class="muted" id="updated">loading…</span>
+</header>
+<div class="banner">Paper trading: simulated money and simulated fills. This app never places or executes any real trade.</div>
+
+<main>
+  <div class="empty panel" id="off" hidden>Paper trading is switched off. Set <code>PAPER_TRADING=1</code> in <code>.env</code> and restart the engine.</div>
+
+  <div id="content" hidden>
+    <div class="panel">
+      <h2>Strategies side by side <span class="muted">(each trades its own separate simulated account)</span></h2>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Strategy</th><th class="num">Account value</th><th class="num">Return</th><th class="num">Realized (₹)</th><th class="num">Open P&amp;L (₹)</th>
+          <th class="num">Open</th><th class="num">Closed trades</th><th class="num">Win rate</th><th class="num">Profit factor</th><th class="num">Max drawdown</th></tr></thead>
+        <tbody id="compare"></tbody>
+      </table></div>
+    </div>
+    <div class="switch"><div class="seg" id="seg"></div><div class="seg" id="seg-min"></div><span class="muted">Everything below is for the selected strategy and candle size. Each combination has its own account.</span></div>
+    <p class="intro" id="intro"></p>
+    <div class="cards" id="cards"></div>
+
+    <div class="panel">
+      <h2>Open positions <span class="muted" id="open-note"></span></h2>
+      <div class="tablewrap"><table>
+        <thead><tr>
+          <th>Opened</th><th>Index</th><th>Suggestion</th><th>Contract</th><th class="num">Qty</th>
+          <th class="num">Entry ₹</th><th class="num">Now ₹</th><th class="num">P&amp;L (₹)</th><th class="num">P&amp;L %</th>
+          <th class="num">To stop</th><th class="num">To target</th><th class="num">Stop / target (index)</th>
+        </tr></thead>
+        <tbody id="open"></tbody>
+      </table></div>
+      <div class="empty" id="open-empty" hidden>No open positions. A simulated position opens when the next alert fires.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Cumulative profit / loss <span class="muted">(closed trades, after charges)</span></h2>
+      <canvas id="eq"></canvas>
+      <div class="empty" id="eq-empty" hidden>No closed trades yet.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Closed trades <span class="muted" id="closed-note"></span></h2>
+      <div class="tablewrap"><table>
+        <thead><tr>
+          <th>Opened</th><th>Closed</th><th>Index</th><th>Suggestion</th><th>Contract</th><th class="num">Qty</th>
+          <th class="num">Entry ₹</th><th class="num">Exit ₹</th><th>Exit</th><th class="num">Held</th>
+          <th class="num">Gross (₹)</th><th class="num">Charges (₹)</th><th class="num">Net P&amp;L (₹)</th>
+        </tr></thead>
+        <tbody id="closed"></tbody>
+      </table></div>
+      <div class="empty" id="closed-empty" hidden>Nothing closed yet.</div>
+    </div>
+
+    <div class="panel">
+      <details>
+        <summary id="rej-summary">Alerts skipped</summary>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Time</th><th>Index</th><th>Suggestion</th><th>Contract</th><th>Why it was skipped</th></tr></thead>
+          <tbody id="rej"></tbody>
+        </table></div>
+      </details>
+    </div>
+
+    <p class="muted" id="settings"></p>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let data = null;
+
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const inr = (v, d = 2) => {
+  const s = Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+  return (v < 0 ? "-" : "") + "₹" + s;
+};
+const signed = v => (v > 0 ? "+" : "") + inr(v);
+const cls = v => v > 0 ? "tgt" : v < 0 ? "sl" : "";
+const when = iso => iso.slice(5, 16).replace("T", " ");
+const fmt = (v, d = 2) => v == null ? "–" : Number(v).toFixed(d);
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const cell = (text, className) => el("td", className, text);
+function sideCell(side) {
+  const td = el("td"); td.appendChild(el("span", "badge " + side, side === "BUY_CE" ? "BUY CE" : "BUY PE")); return td;
+}
+function stat(label, value, className, big) {
+  const d = el("div", "stat" + (big ? " big" : ""));
+  d.append(el("b", className || "", value), el("span", "", label));
+  return d;
+}
+
+function render() {
+  const off = !data.enabled;
+  $("off").hidden = !off; $("content").hidden = off;
+  if (off) return;
+  const a = data.account, st = data.stats.summary, s = data.settings;
+
+  $("intro").textContent = "On " + minutes + "-minute candles. " + (strategy === "st2"
+    ? "A simulated account that follows the Dual Supertrend signals: it buys the suggested option when both Supertrends agree and sells when they " +
+      "disagree (or turn the other way), or " + s.squareoff_minutes + " minutes before the close, whichever comes first. No fixed stop or target."
+    : "A simulated account that takes every alert automatically: it buys the suggested option when the alert fires and " +
+      "sells at the stop, the target, or " + s.squareoff_minutes + " minutes before the close, whichever comes first.");
+  renderCompare();
+
+  const cards = $("cards"); cards.replaceChildren();
+  cards.append(
+    stat("Account value (" + (a.return_pct >= 0 ? "+" : "") + a.return_pct.toFixed(2) + "% on " + inr(a.capital, 0) + ")", inr(a.equity), cls(a.equity - a.capital), true),
+    stat("Realized P&L (closed, net of charges)", signed(a.realized), cls(a.realized)),
+    stat("Open P&L (unrealized)", signed(a.unrealized), cls(a.unrealized)),
+    stat("Cash available", inr(a.cash)),
+    stat("In open positions (cost)", inr(a.invested)),
+    stat("Closed trades (" + st.wins + " won, " + st.losses + " lost)", String(st.trades)),
+    stat("Win rate", st.trades ? st.win_rate.toFixed(1) + "%" : "–"),
+    stat("Profit factor", st.profit_factor == null ? "–" : st.profit_factor.toFixed(2)),
+    stat("Max drawdown", inr(-st.max_drawdown), st.max_drawdown > 0 ? "sl" : ""),
+  );
+
+  // open positions
+  const ob = $("open"); ob.replaceChildren();
+  $("open-empty").hidden = data.open.length > 0;
+  $("open-note").textContent = data.open.length ? "(" + data.open.length + ", repriced every few seconds)" : "";
+  for (const t of data.open) {
+    const tr = el("tr");
+    tr.append(cell(when(t.opened_at)), cell(t.underlying), sideCell(t.side), cell(t.tradingsymbol),
+      cell(t.qty + " (" + t.lots + "×" + t.multiplier + ")", "num"), cell(inr(t.entry_premium), "num"),
+      cell(t.last_premium == null ? "–" : inr(t.last_premium), "num"),
+      cell(signed(t.unrealized), "num " + cls(t.unrealized)),
+      cell((t.unrealized_pct > 0 ? "+" : "") + t.unrealized_pct.toFixed(1) + "%", "num " + cls(t.unrealized)),
+      cell(t.to_stop == null ? "–" : fmt(t.to_stop) + " pts", "num sl"), cell(t.to_target == null ? "–" : fmt(t.to_target) + " pts", "num tgt"),
+      cell(t.stop_spot == null ? "exits on signal" : fmt(t.stop_spot) + " / " + fmt(t.target_spot), "num"));
+    ob.appendChild(tr);
+  }
+
+  // closed trades
+  const cb = $("closed"); cb.replaceChildren();
+  $("closed-empty").hidden = data.closed.length > 0;
+  $("closed-note").textContent = data.closed.length ? "(" + data.closed.length + ", newest first; P&L is after slippage and charges)" : "";
+  for (const t of data.closed) {
+    const tr = el("tr");
+    const tdExit = el("td"); tdExit.appendChild(el("span", "tag " + t.exit_reason, t.exit_reason === "EOD" ? "END OF DAY" : t.exit_reason === "SIGNAL" ? "SIGNAL FLIP" : t.exit_reason));
+    tdExit.title = t.note || "";
+    tr.append(cell(when(t.opened_at)), cell(when(t.closed_at)), cell(t.underlying), sideCell(t.side), cell(t.tradingsymbol),
+      cell(t.qty + " (" + t.lots + "×" + t.multiplier + ")", "num"), cell(inr(t.entry_premium), "num"), cell(inr(t.exit_premium), "num"),
+      tdExit, cell(Math.round((new Date(t.closed_at) - new Date(t.opened_at)) / 60000) + " min", "num"),
+      cell(signed(t.pnl_gross), "num " + cls(t.pnl_gross)), cell(inr(t.charges), "num"),
+      cell(signed(t.pnl_net), "num " + cls(t.pnl_net)));
+    cb.appendChild(tr);
+  }
+
+  // skipped alerts
+  const rb = $("rej"); rb.replaceChildren();
+  $("rej-summary").textContent = "Alerts skipped (" + a.rejected + ")" + (a.rejected ? "" : ": none");
+  for (const t of data.rejected) {
+    const tr = el("tr");
+    tr.append(cell(when(t.opened_at)), cell(t.underlying), sideCell(t.side), cell(t.tradingsymbol || "–"), cell(t.note || ""));
+    rb.appendChild(tr);
+  }
+
+  $("settings").textContent = "Settings: " + inr(s.capital, 0) + " starting balance, " + s.lots + " lots per trade, fills " + s.slippage_pct +
+    "% worse than the quoted price, " + inr(s.brokerage, 0) + " per order, at most " + s.max_open_per_underlying +
+    " open position(s) per index, square-off " + s.squareoff_minutes + " min before the close. Taxes, exchange charges and " +
+    "real-world queue/liquidity effects are NOT modelled, so real results would be worse. Change these in .env.";
+  drawEquity();
+}
+
+function drawEquity() {
+  if (!data || !data.enabled) return;
+  const pts = data.stats.equity, cv = $("eq");
+  $("eq-empty").hidden = pts.length > 0; cv.hidden = pts.length === 0;
+  if (!pts.length) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.font = "11px -apple-system, system-ui, sans-serif";
+  const up = cssVar("--ce"), down = cssVar("--pe"), grid = cssVar("--line"), text = cssVar("--muted");
+  const path = [{ pnl: 0, t: "" }, ...pts];
+  const L = 8, R = 84, T = 10, B = 22, pw = W - L - R, ph = H - T - B;
+  let lo = Math.min(0, ...path.map(p => p.pnl)), hi = Math.max(0, ...path.map(p => p.pnl));
+  const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+  const X = i => L + (path.length === 1 ? 0 : i / (path.length - 1)) * pw, Y = v => T + (hi - v) / (hi - lo) * ph;
+
+  g.strokeStyle = grid; g.fillStyle = text; g.lineWidth = 1; g.textAlign = "left";
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, y = Y(v);
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke();
+    g.fillText(inr(v, 0), L + pw + 6, y + 4);
+  }
+  g.strokeStyle = text; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(L + pw, Y(0)); g.stroke(); g.setLineDash([]);
+  const final = path[path.length - 1].pnl, col = final >= 0 ? up : down;
+  g.beginPath(); g.moveTo(X(0), Y(0));
+  path.forEach((p, i) => g.lineTo(X(i), Y(p.pnl)));
+  g.lineTo(X(path.length - 1), Y(0)); g.closePath();
+  g.globalAlpha = 0.12; g.fillStyle = col; g.fill(); g.globalAlpha = 1;
+  g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath();
+  path.forEach((p, i) => i ? g.lineTo(X(i), Y(p.pnl)) : g.moveTo(X(i), Y(p.pnl)));
+  g.stroke();
+  g.fillStyle = col; g.beginPath(); g.arc(X(path.length - 1), Y(final), 3.5, 0, Math.PI * 2); g.fill();
+  g.fillStyle = text; g.textAlign = "left"; g.fillText(when(pts[0].t), L, H - 6);
+  g.textAlign = "right"; g.fillText(when(pts[pts.length - 1].t), L + pw, H - 6);
+}
+
+// the selected strategy and candle size; the account key is "st2" for 5-minute candles and "st2@1" for 1-minute ones
+const [strategy0, minutes0] = location.hash.slice(1).split("-");
+let strategy = ["bbrsi", "st2"].includes(strategy0) ? strategy0 : "bbrsi";
+let minutes = +minutes0 === 1 ? 1 : 5;
+const lane = () => minutes === 5 ? strategy : strategy + "@" + minutes;
+const setHash = () => { location.hash = strategy + (minutes === 5 ? "" : "-" + minutes); };
+
+function renderCompare() {
+  const tb = $("compare"); tb.replaceChildren();
+  for (const c of data.compare) {
+    const tr = el("tr", c.key === lane() ? "cur" : "");
+    const first = el("td"); first.appendChild(el("span", "strat " + c.key.split("@")[0], c.label));
+    tr.style.cursor = "pointer"; tr.onclick = () => { strategy = c.key.split("@")[0]; minutes = c.key.includes("@") ? +c.key.split("@")[1] : 5; setHash(); load(); };
+    tr.append(first, cell(inr(c.equity), "num"), cell((c.return_pct > 0 ? "+" : "") + c.return_pct.toFixed(2) + "%", "num " + cls(c.return_pct)),
+      cell(signed(c.realized), "num " + cls(c.realized)), cell(signed(c.unrealized), "num " + cls(c.unrealized)),
+      cell(String(c.open), "num"), cell(String(c.trades), "num"), cell(c.trades ? c.win_rate.toFixed(1) + "%" : "–", "num"),
+      cell(c.profit_factor == null ? "–" : c.profit_factor.toFixed(2), "num"), cell(c.trades ? inr(-c.max_drawdown) : "–", "num " + (c.trades ? "sl" : "")));
+    tb.appendChild(tr);
+  }
+  const seg = $("seg"); seg.replaceChildren();
+  for (const s of data.strategies.filter(x => x.minutes === 5)) {
+    const b = el("button", s.strategy === strategy ? "on" : "");
+    b.append(el("span", "dot " + s.strategy), document.createTextNode(s.label.split(" · ")[0]));
+    b.onclick = () => { strategy = s.strategy; setHash(); load(); };
+    seg.appendChild(b);
+  }
+  const segMin = $("seg-min"); segMin.replaceChildren();
+  for (const m of [5, 1]) {
+    const b = el("button", m === minutes ? "on" : "", m + "-min candles");
+    b.onclick = () => { minutes = m; setHash(); load(); };
+    segMin.appendChild(b);
+  }
+}
+
+async function load() {
+  try {
+    const res = await fetch("/api/paper?strategy=" + encodeURIComponent(lane()), { cache: "no-store" });
+    data = await res.json();
+    $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+    render();
+  } catch (e) {
+    $("updated").textContent = "server unreachable";
+  }
+}
+
+window.addEventListener("resize", drawEquity);
+window.addEventListener("themechange", drawEquity);
+load();
+setInterval(load, 3000);
+</script>
+</body>
+</html>

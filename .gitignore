@@ -1,0 +1,12 @@
+.env
+.token.json
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+.env.swp
+*.swp
+*.swo
+.DS_Store
+*.egg-info/

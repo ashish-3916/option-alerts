@@ -1,0 +1,85 @@
+/* Single source of truth for colours. Dark is the default; light overrides via [data-theme="light"]. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1419;
+  --card: #1a212b;
+  --inset: #141a22;
+  --code-bg: #0f1419;
+  --line: #2a3340;
+  --sep: #3a4452;
+  --text: #e6edf3;
+  --muted: #8b98a8;
+  --accent: #58a6ff;
+  --ce: #2ea043;
+  --pe: #f85149;
+  --ce-bg: rgba(46, 160, 67, .18);
+  --pe-bg: rgba(248, 81, 73, .18);
+  --rsi: #d2a8ff;
+  --band-fill: rgba(88, 166, 255, .08);
+  --crosshair: rgba(230, 237, 243, .35);
+  --banner-bg: #3a2f0b;
+  --banner-text: #f2cc60;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 14px rgba(0, 0, 0, .18);
+  --s2: #d2a8ff;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f8fa;
+  --card: #ffffff;
+  --inset: #f3f6f9;
+  --code-bg: #eaeef2;
+  --line: #d0d7de;
+  --sep: #c2cad3;
+  --text: #1f2328;
+  --muted: #59636e;
+  --accent: #0969da;
+  --ce: #1a7f37;
+  --pe: #cf222e;
+  --ce-bg: rgba(26, 127, 55, .12);
+  --pe-bg: rgba(207, 34, 46, .12);
+  --rsi: #8250df;
+  --band-fill: rgba(9, 105, 218, .08);
+  --crosshair: rgba(31, 35, 40, .35);
+  --banner-bg: #fff8c5;
+  --banner-text: #7d4e00;
+  --shadow: 0 1px 2px rgba(31, 35, 40, .06), 0 4px 14px rgba(31, 35, 40, .06);
+  --s2: #8250df;
+}
+
+.theme-toggle {
+  margin-left: auto;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 12px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.theme-toggle:hover { border-color: var(--accent); }
+
+/* the app name, same on every page */
+h1.brand { letter-spacing:-.01em; }
+h1.brand span { color:var(--accent); }
+
+/* ---- shared polish ---- */
+header { position: sticky; top: 0; z-index: 20; background: var(--bg); }
+.stat, .panel, .item, .strat-head { box-shadow: var(--shadow); }
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+nav a { transition: color .15s; }
+nav a:hover { color: var(--text); }
+
+/* segmented switch (strategy / view toggles) */
+.seg { display: inline-flex; background: var(--inset); border: 1px solid var(--line); border-radius: 9px; padding: 3px; gap: 2px; }
+.seg button { background: none; border: 0; color: var(--muted); padding: 6px 14px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+.seg button .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+
+/* strategy colours: Strategy 1 = accent, Strategy 2 = purple */
+.dot.bbrsi, .strat.bbrsi { --c: var(--accent); }
+.dot.st2, .strat.st2 { --c: var(--s2); }
+.dot { background: var(--c); }
+.strat { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--c); border: 1px solid var(--c); }
