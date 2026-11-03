@@ -47,11 +47,12 @@
 
 <main>
   <section>
-    <h2>Two strategies run side by side</h2>
-    <p>Each one has its own alerts, its own simulated paper account and its own backtest, so their results never mix.</p>
+    <h2>Three strategies run side by side, each on 5-minute and 1-minute candles</h2>
+    <p>Each strategy on each candle size has its own alerts, its own simulated paper account and its own backtest, so their results never mix.</p>
     <ul>
       <li><span class="strat bbrsi">Strategy 1</span> <b>Bollinger + RSI</b>: mean reversion. Every alert has a stop and a target.</li>
       <li class="s2-only"><span class="strat st2">Strategy 2</span> <b>Dual Supertrend</b>: trend following. Enters and exits on the two Supertrend lines; no fixed stop or target. Described at the bottom of this page.</li>
+      <li class="s3-only"><span class="strat st3">Strategy 3</span> <b>Dual Supertrend (fast)</b>: the same rules as Strategy 2 on faster Supertrend lines, so it reacts sooner and flips more often.</li>
     </ul>
   </section>
 
@@ -98,8 +99,11 @@
       <tr><td>Candle size</td><td><span class="v" data-k="candle_minutes">5</span> minutes</td></tr>
       <tr><td>Bollinger Bands</td><td>SMA(<span class="v" data-k="bb_period">20</span>) ± <span class="v" data-k="bb_std">2</span> standard deviations of the close</td></tr>
       <tr><td>RSI</td><td>Wilder's RSI, period <span class="v" data-k="rsi_period">14</span></td></tr>
-      <tr><td>Supertrend trend filter</td><td><span class="v" id="st-state">on</span> ATR period <span class="v" data-k="st_period">10</span> &times; multiplier <span class="v" data-k="st_mult">3</span></td></tr>
-      <tr><td>Oversold / overbought thresholds</td><td><span class="v" data-k="rsi_oversold">30</span> / <span class="v" data-k="rsi_overbought">70</span></td></tr>
+      <tr><td>Supertrend trend filter</td><td><span class="v" id="st-state">on</span> (single Supertrend, ATR period <span class="v" data-k="st_period">10</span> &times; <span class="v" data-k="st_mult">3</span>, only for candle sizes without a pair below)</td></tr>
+      <tr><td>Supertrend trend filter (1-minute candles)</td><td>both Supertrend (10, 2) and (10, 3) must agree with the trade</td></tr>
+      <tr><td>Supertrend trend filter (5-minute candles)</td><td>both Supertrend (<span class="v" data-k="st2_period">13</span>, <span class="v" data-k="st2_fast_mult">2</span>) and (<span class="v" data-k="st2_period">13</span>, <span class="v" data-k="st2_slow_mult">4</span>) must agree with the trade: a CE needs both green, a PE needs both red</td></tr>
+      <tr><td>Oversold / overbought thresholds</td><td><span class="v" data-k="rsi_oversold">30</span> / <span class="v" data-k="rsi_overbought">70</span> on 5-minute candles</td></tr>
+      <tr><td>On 1-minute candles (a noisier chart)</td><td>RSI <b>7</b>, oversold / overbought <b>20 / 80</b>; Bollinger Bands stay 20, 2</td></tr>
       <tr><td>Confirmation candle (setting <code>CONFIRM_CANDLE</code>)</td><td><span class="v cf-state">off</span> candle size <span class="v" data-k="confirm_minutes">1</span> min (setting <code>CONFIRM_MINUTES</code>)</td></tr>
       <tr><td>Strike rounding (ATM)</td><td id="steps">NIFTY 50, BANKNIFTY 100, SENSEX 100</td></tr>
       <tr><td>Minimum history before any signal</td><td><span id="minbars">40</span> candles (the app loads the last 7 days of candles at start-up)</td></tr>
@@ -176,6 +180,18 @@
       <li><b>No orders.</b> Alerts and paper trades only; nothing is sent to a broker.</li>
     </ul>
   </section>
+
+  <div class="part s3-only"><span class="strat st3">Strategy 3</span><h2>Dual Supertrend (fast)</h2></div>
+  <section class="s3-only">
+    <h2>Rules</h2>
+    <p>Exactly the rules of Strategy 2 (both lines green = buy a CE, both red = buy a PE, they disagree = exit, acts only on a change of state, no fixed stop or target, intraday only), but on faster lines:
+      a <b>fast</b> Supertrend with ATR period <span class="v" id="s3-fp">7</span> &times; <span class="v" id="s3-fm">2</span> and a <b>slow</b> one with ATR period <span class="v" id="s3-sp">10</span> &times; <span class="v" id="s3-sm">3</span>.
+      Strategy 2 uses (13, 2) and (13, 4).</p>
+    <ul>
+      <li><b>Expect it to react earlier and flip more.</b> Shorter periods and a smaller slow multiplier put the lines closer to price, so entries come sooner and the exit comes sooner, at the cost of more false flips in a sideways market.</li>
+      <li><b>Separate from Strategy 2.</b> Own alerts, own paper account, own backtest, on both candle sizes. The settings can be changed with <code>ST3_FAST_PERIOD</code>, <code>ST3_FAST_MULT</code>, <code>ST3_SLOW_PERIOD</code> and <code>ST3_SLOW_MULT</code>, or the strategy turned off with <code>STRATEGY_ST3=0</code>.</li>
+    </ul>
+  </section>
 </main>
 
 <script>
@@ -193,6 +209,9 @@ fetch("/api/config", { cache: "no-store" })
     document.getElementById("st-state").textContent = cfg.supertrend ? "ON:" : "OFF:";
     if (!cfg.supertrend) document.querySelectorAll(".st-rule").forEach(e => e.style.display = "none");
     document.querySelectorAll(".cf-state").forEach(e => e.textContent = cfg.confirm_candle ? "ON" : "off");
+    const d3 = (cfg.dual || {}).st3;
+    if (d3) { for (const [id, k] of [["s3-fp", "fast_period"], ["s3-fm", "fast_mult"], ["s3-sp", "slow_period"], ["s3-sm", "slow_mult"]]) document.getElementById(id).textContent = d3[k]; }
+    if (cfg.st3_enabled === false) document.querySelectorAll(".s3-only").forEach(e => e.style.display = "none");
     if (cfg.st2_enabled === false) document.querySelectorAll(".s2-only").forEach(e => e.style.display = "none");
     document.getElementById("minbars").textContent = Math.max(cfg.bb_period, cfg.rsi_period, cfg.st_period) * 2;
   })

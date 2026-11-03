@@ -4,7 +4,7 @@ Option **suggestions** for Indian markets on top of Zerodha Kite Connect, with a
 
 > **This app never places, modifies or cancels a real order.** It sends alerts, simulates paper trades and replays history. You decide and trade yourself, at your own risk. Nothing here is investment advice, and backtest results are not a prediction.
 
-It watches **NIFTY, BANKNIFTY, SENSEX** (NSE/BSE) and **GOLD, SILVER, CRUDEOIL** (MCX), turns live ticks into candles, runs two strategies on every closed candle, and suggests the matching at-the-money option.
+It watches **NIFTY, BANKNIFTY, SENSEX** (NSE/BSE) and **GOLD, SILVER, CRUDEOIL** (MCX), turns live ticks into candles, runs three strategies on every closed candle, and suggests the matching at-the-money option.
 
 Each strategy runs on **5-minute and 1-minute candles at the same time**. Every combination (a "lane") has its own suggestions and its own paper account, shown as tabs on the Suggestions and Paper trading pages. Lanes are keyed `bbrsi`, `st2` (5-minute) and `bbrsi@1`, `st2@1` (1-minute); the indicator settings are the same on both sizes, so on 1-minute candles they cover a shorter stretch of time.
 
@@ -24,15 +24,17 @@ Alerts also go to a desktop notification, and to Telegram if you configure it.
 
 **Strategy 1: Bollinger + RSI** (mean reversion, 5-minute candles)
 - Buy a **CE** when a candle closes below the lower Bollinger Band(20, 2) and RSI(14) is below 30. Buy a **PE** when it closes above the upper band and RSI is above 70.
-- Only the first candle of an excursion counts. A Supertrend(10, 3) trend filter (read on the candle before the setup) keeps you from fading a trend.
+- Only the first candle of an excursion counts. A trend filter (read on the candle before the setup) keeps you from fading a trend: on 5-minute candles both Supertrend(13, 2) and (13, 4) must agree with the trade (CE needs both green, PE both red); on 1-minute candles both Supertrend(10, 2) and (10, 3) must agree. Another candle size would use the single Supertrend(10, 3) (`ST_PERIOD`, `ST_MULT`).
 - Optional confirmation: the first 1-minute candle after the setup must be green (CE) or red (PE). Off by default.
 - Every alert carries a stop and a target (the middle band), on the index price, plus estimated option levels.
 
-**Strategy 2: Dual Supertrend** (trend following, 5-minute candles)
+**Strategy 2: Dual Supertrend** (trend following)
 - Supertrend(13, 2) and Supertrend(13, 4). Both green: buy a **CE**. Both red: buy a **PE**. Colours differ: **exit** the position, or do nothing if there is none.
 - It acts only when the state *changes*. No fixed stop or target; the signal is the exit.
 
-**Both strategies**
+**Strategy 3: Dual Supertrend, fast** is Strategy 2 with faster lines: fast Supertrend(7, 2) and slow Supertrend(10, 3). Same rules, own alerts, own paper account, own backtest (`python -m optalerts.backtest_st2 --strategy st3`). Settings: `ST3_FAST_PERIOD`, `ST3_FAST_MULT`, `ST3_SLOW_PERIOD`, `ST3_SLOW_MULT`; turn off with `STRATEGY_ST3=0`.
+
+**All strategies**
 - **No new suggestions in the first and last 10 minutes** of each session (`NO_TRADE_MINUTES`). Exits are never held back.
 - Alerts, paper accounts and backtests are kept separate per strategy, and alerts and paper accounts also per candle size.
 - After a restart the engine picks up a Strategy 2 position it left open earlier the same day, so its exit still fires.
@@ -123,6 +125,17 @@ python -m optalerts.backtest_st2_points --index NIFTY --days 365          # a ye
 sqlite3 data/signals.db ".backup 'data/signals.backup.db'"
 sqlite3 data/signals.db "delete from paper_trades; delete from signals;"
 ```
+
+### If the engine was not running (restart, crash, laptop asleep)
+
+Strategies 2 and 3 catch up on their own, with no flags needed. On start-up the engine replays today's candles through the same rules
+and, for anything that happened while it was down, records the alert and paper trade labelled **caught up**, priced at that candle's
+historical option price: a position still open is picked up (so its exit fires), and trades that began and ended during the gap are
+recorded. If the laptop sleeps or the feed drops while running, the missed candles are fetched from Kite on the next tick and run through
+the strategies the same way. Strategy 1 (Bollinger + RSI) signals missed this way are only logged, because their stop and target are stale.
+Positions never carry over a day.
+
+To start fresh and rebuild today's trades from the candles (after clearing the trades): `python -u -m optalerts.main --replay-from 08:00`.
 
 ## Backtesting
 

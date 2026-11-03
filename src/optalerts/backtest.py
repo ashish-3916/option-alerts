@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from .config import INDICES, ROOT, Config, entry_allowed, load_config
+from .config import INDICES, ROOT, Config, entry_allowed, for_candles, load_config
 from .instruments import load_options, pick_option, resolve_token
 from .levels import TICK, compute_levels
 from .strategy import Signal, confirm, evaluate
@@ -395,7 +395,7 @@ def main() -> None:
         cfg = replace(cfg, confirm_candle=args.confirm == "on")
     if args.confirm_minutes:
         cfg = replace(cfg, confirm_minutes=args.confirm_minutes)
-    cfg = replace(cfg, confirm_minutes=max(1, min(cfg.confirm_minutes, cfg.candle_minutes)))
+    cfg = for_candles(cfg, cfg.candle_minutes)   # the RSI settings of that candle size (1-minute: RSI 7, 20 / 80)
     result = run(get_kite(cfg), cfg, args.days, args.lots)
     out = args.out or result_path(cfg.candle_minutes)
     save(result, out)

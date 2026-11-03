@@ -11,11 +11,11 @@ starting the app while the market is already green or red does not open one mid-
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, List, Optional, Tuple
 
 import pandas as pd
 
-from .config import Config
+from .config import Config, dual_params
 from .indicators import supertrend
 
 CE, PE, FLAT = 1, -1, 0
@@ -28,11 +28,13 @@ class DualState:
     slow_line: Optional[float]
 
 
-def dual_states(highs: pd.Series, lows: pd.Series, closes: pd.Series, cfg: Config) -> pd.DataFrame:
+def dual_states(highs: pd.Series, lows: pd.Series, closes: pd.Series, cfg: Config, strategy: str = "st2", params=None) -> pd.DataFrame:
     """Per candle: fast_dir, slow_dir, fast_line, slow_line and the combined state. Causal: a candle's state never
     depends on later candles, so the whole history can be computed at once (backtest) or just its tail (live)."""
-    fast = supertrend(highs, lows, closes, cfg.st2_period, cfg.st2_fast_mult)
-    slow = supertrend(highs, lows, closes, cfg.st2_period, cfg.st2_slow_mult)
+    # strategy 3 is the same rules on faster settings; Strategy 1's trend filter passes its own pair as `params`
+    fast_period, fast_mult, slow_period, slow_mult = params or dual_params(cfg, strategy)
+    fast = supertrend(highs, lows, closes, fast_period, fast_mult)
+    slow = supertrend(highs, lows, closes, slow_period, slow_mult)
     both_up = (fast["direction"] == 1) & (slow["direction"] == 1)
     both_down = (fast["direction"] == -1) & (slow["direction"] == -1)
     state = pd.Series(0, index=closes.index)   # NaN directions (warm-up) compare False, so they stay 0
@@ -44,11 +46,16 @@ def dual_states(highs: pd.Series, lows: pd.Series, closes: pd.Series, cfg: Confi
     })
 
 
-def latest(candles: pd.DataFrame, cfg: Config) -> Optional[DualState]:
+def warmup_candles(cfg: Config, strategy: str = "st2") -> int:
+    params = dual_params(cfg, strategy)
+    return max(params[0], params[2]) * 3
+
+
+def latest(candles: pd.DataFrame, cfg: Config, strategy: str = "st2") -> Optional[DualState]:
     """The state on the candle that just closed, or None until there are enough candles to trust it."""
-    if len(candles) < cfg.st2_period * 3:
+    if len(candles) < warmup_candles(cfg, strategy):
         return None
-    d = dual_states(candles["high"], candles["low"], candles["close"], cfg).iloc[-1]
+    d = dual_states(candles["high"], candles["low"], candles["close"], cfg, strategy).iloc[-1]
     return DualState(int(d["state"]), _f(d["fast_line"]), _f(d["slow_line"]))
 
 
@@ -66,3 +73,21 @@ def step(position: int, prev_state: int, state: int):
         action = "EXIT+ENTER" if action == "EXIT" else "ENTER"
         position = state
     return action, position
+
+
+def dual_events(states: List[int], first: int, allow_entry: Callable[[int], bool]) -> Tuple[List[Tuple[int, str, int, int]], int]:
+    """Replay the rules over the candles `first`.. of one session (a position never carries over a day, so it starts flat; the
+    candle before `first` only supplies the previous state). `allow_entry(i)` says whether a new position may open on candle i.
+    Returns ([(candle index, action, old position, new position)], position still open after the last candle). This is the same
+    step the live engine takes on each closed candle, used to work out what happened while the engine was not running."""
+    events: List[Tuple[int, str, int, int]] = []
+    position = FLAT
+    prev = states[first - 1] if first > 0 else FLAT
+    for i in range(first, len(states)):
+        action, new_pos = step(position, prev, states[i])
+        if action and "ENTER" in action and not allow_entry(i):
+            action, new_pos = ("EXIT" if action.startswith("EXIT") else None), FLAT
+        if action:
+            events.append((i, action, position, new_pos))
+        position, prev = new_pos, states[i]
+    return events, position

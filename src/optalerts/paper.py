@@ -143,8 +143,19 @@ def paper_payload(cfg: Config, db_path=store.DEFAULT_DB, strategy: str = "bbrsi"
                         "realized": acct["realized"], "unrealized": acct["unrealized"], "open": acct["open"],
                         "trades": st["trades"], "win_rate": st["win_rate"], "profit_factor": st["profit_factor"],
                         "max_drawdown": st["max_drawdown"]})
+    # cumulative net profit / loss of closed trades, per index and per strategy + candle size (each lane has its own account)
+    names = sorted({t["underlying"] for t in everything}, key=lambda n: list(INDICES).index(n) if n in INDICES else 99)
+    by_index = {"lanes": [{"key": k, "label": v} for k, v in LANE_LABELS.items()], "rows": []}
+    for n in names:
+        cells = {}
+        for key in LANE_LABELS:
+            done = [t for t in _for(everything, key) if t["underlying"] == n and t["status"] == "CLOSED"]
+            cells[key] = {"net": round(sum(t["pnl_net"] or 0 for t in done), 2), "trades": len(done),
+                          "wins": sum(1 for t in done if (t["pnl_net"] or 0) > 0)}
+        by_index["rows"].append({"index": n, "cells": cells})
     return {
         "strategy": strategy,
+        "by_index": by_index,
         "strategies": [{"key": k, "label": LANE_LABELS[k], "strategy": s, "minutes": m} for k, (s, m) in LANES.items()],
         "enabled": cfg.paper_trading,
         "settings": {
@@ -195,12 +206,15 @@ class PaperTrader:
 
     # -- opening
     def open_from_signal(self, signal_id: Optional[int], sig: Signal, lv: Levels, index: Index,
-                         opt: Optional[dict], ltp: Optional[float], strategy: str = "bbrsi") -> dict:
+                         opt: Optional[dict], ltp: Optional[float], strategy: str = "bbrsi",
+                         at: Optional[datetime] = None, note: Optional[str] = None) -> dict:
         """Open a simulated position for an alert, or record why it was skipped. Returns the stored row.
-        `lv` carries the stop and target; a strategy that exits on a signal passes levels that are all None."""
+        `lv` carries the stop and target; a strategy that exits on a signal passes levels that are all None.
+        `at` / `note` are for a trade caught up after a gap: it is stamped with the time the signal really fired and `ltp` is
+        that candle's option price."""
         cfg, now = self.cfg, self.clock()
         row = dict(
-            strategy=strategy, signal_id=signal_id, opened_at=now.isoformat(timespec="seconds"), underlying=index.name, side=sig.side,
+            strategy=strategy, signal_id=signal_id, opened_at=(at or now).isoformat(timespec="seconds"), underlying=index.name, side=sig.side,
             entry_spot=sig.spot, stop_spot=lv.stop_spot, target_spot=lv.target_spot,
             stop_premium=lv.stop_premium, target_premium=lv.target_premium, lots=cfg.paper_lots,
         )
@@ -211,7 +225,7 @@ class PaperTrader:
                    exchange=index.option_exchange, multiplier=multiplier, qty=multiplier * cfg.paper_lots)
         if ltp is None or ltp <= 0:
             return self._reject(row, "no option price available")
-        if squareoff_due(now, index.close, cfg.paper_squareoff_minutes):
+        if at is None and squareoff_due(now, index.close, cfg.paper_squareoff_minutes):
             return self._reject(row, "too close to the market close")
         with self._lock:
             held = sum(1 for t in self._open.values()
@@ -226,6 +240,8 @@ class PaperTrader:
 
         row.update(status="OPEN", entry_premium=entry, last_premium=ltp, last_spot=sig.spot,
                    last_updated=now.isoformat(timespec="seconds"), charges=cfg.paper_brokerage)
+        if note:
+            row["note"] = note
         row["id"] = store.add_paper_trade(self.db, **row)
         with self._lock:
             self._open[row["id"]] = row
@@ -239,16 +255,30 @@ class PaperTrader:
         self.log(f"[paper] skipped {row['underlying']} {row['side']}: {why}")
         return row
 
-    def close_position(self, strategy: str, underlying: str, reason: str = "SIGNAL", spot: Optional[float] = None) -> int:
-        """Queue the exit of this strategy's open position(s) on an index (a strategy exit signal). Returns how many."""
-        n = 0
+    def open_for(self, strategy: str, underlying: str) -> Optional[dict]:
+        """This strategy's open position on an index, if any (a copy)."""
+        with self._lock:
+            for t in self._open.values():
+                if t["underlying"] == underlying and (t.get("strategy") or "bbrsi") == strategy:
+                    return dict(t)
+        return None
+
+    def close_position(self, strategy: str, underlying: str, reason: str = "SIGNAL", spot: Optional[float] = None,
+                       price: Optional[float] = None, when: Optional[datetime] = None, note: Optional[str] = None) -> int:
+        """Queue the exit of this strategy's open position(s) on an index (a strategy exit signal). Returns how many.
+        With `price` the exit is a caught-up one: it is filled at that (historical) option price, stamped `when`, right now."""
+        todo = []
         with self._lock:
             for tid, t in self._open.items():
                 if t["underlying"] == underlying and (t.get("strategy") or "bbrsi") == strategy and tid not in self._pending:
                     self._pending.add(tid)
-                    self._queue.put((tid, reason, spot if spot is not None else t.get("last_spot"), False))
-                    n += 1
-        return n
+                    todo.append((tid, reason, spot if spot is not None else t.get("last_spot"), False))
+        for item in todo:
+            if price is not None:
+                self._close(*item, price, when, note)   # done here, not queued, so the next caught-up entry sees the slot free
+            else:
+                self._queue.put(item)
+        return len(todo)
 
     # -- watching
     def on_tick(self, underlying: str, price: float) -> None:
@@ -301,21 +331,22 @@ class PaperTrader:
                     time.sleep(self.retry_pause)
         return None
 
-    def _close(self, tid: int, reason: str, spot: Optional[float], stale: bool) -> None:
+    def _close(self, tid: int, reason: str, spot: Optional[float], stale: bool, price: Optional[float] = None,
+               when: Optional[datetime] = None, why: Optional[str] = None) -> None:
         with self._lock:
             t = self._open.get(tid)
         if t is None:
             return
         index = INDICES[t["underlying"]]
-        ltp = None if stale else self._fetch_ltp(t)
-        note = t.get("note")
+        ltp = price if price is not None else (None if stale else self._fetch_ltp(t))
+        note = why or t.get("note")
         if ltp is None:
             ltp = _held_price(t)
             note = ("carried over from an earlier day, closed at its last known price" if stale
                     else "live price unavailable at exit, closed at the last known price")
         exit_ = exit_fill(ltp, self.cfg.paper_slippage_pct, index.tick)
         gross, charges, net = trade_pnl(t["entry_premium"], exit_, t["qty"], self.cfg.paper_brokerage)
-        fields = dict(status="CLOSED", closed_at=self.clock().isoformat(timespec="seconds"), exit_premium=exit_,
+        fields = dict(status="CLOSED", closed_at=(when or self.clock()).isoformat(timespec="seconds"), exit_premium=exit_,
                       exit_spot=spot, exit_reason=reason, charges=charges, pnl_gross=gross, pnl_net=net, last_premium=ltp)
         if note:
             fields["note"] = note

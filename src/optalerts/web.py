@@ -17,7 +17,8 @@ import pandas as pd
 import re
 
 from .backtest import RESULT_DIR, result_path
-from .config import BASE_TIMEFRAME, INDICES, LANES, STRATEGIES, TIMEFRAMES, Config, load_config
+from .config import (BASE_TIMEFRAME, DUAL_STRATEGIES, INDICES, LANES, STRATEGIES, TIMEFRAMES, Config, dual_params, for_candles,
+                     load_config)
 from .indicators import bollinger, rsi, supertrend
 from .paper import paper_payload
 from .store import DEFAULT_DB, get_contracts, list_candles, list_paper_trades, list_signals
@@ -40,6 +41,9 @@ ASSETS = {
 }
 ASSET_BYTES = {path: ((STATIC / name).read_bytes(), ctype) for path, (name, ctype) in ASSETS.items()}
 
+# six indices x six lanes x entries and exits add up fast (the busy 1-minute lanes alone give hundreds a day); a low cap hid the older
+# indices, and cut trades in half so an entry and its exit no longer paired
+SIGNAL_LIMIT = 5000
 CHART_BARS = 150     # candles sent to the chart
 CHART_HISTORY = 600  # candles used to settle the indicators before the visible window
 
@@ -61,11 +65,17 @@ def public_config(db_path: Path = DEFAULT_DB) -> dict:
         "rsi_period": cfg.rsi_period,
         "rsi_oversold": cfg.rsi_oversold,
         "rsi_overbought": cfg.rsi_overbought,
+        # Strategy 1's RSI differs by candle size (1-minute is faster with wider thresholds)
+        "rsi_by_timeframe": {str(m): {"period": for_candles(cfg, m).rsi_period, "oversold": for_candles(cfg, m).rsi_oversold,
+                                      "overbought": for_candles(cfg, m).rsi_overbought} for m in TIMEFRAMES},
         "sl_buffer": cfg.sl_buffer,
         "option_delta": cfg.option_delta,
         "supertrend": cfg.supertrend,
         "st_period": cfg.st_period,
         "st_mult": cfg.st_mult,
+        # Strategy 1's trend filter per candle size: the pair of Supertrends that must agree (absent = the single one above)
+        "filter_pair_by_timeframe": {str(m): dict(zip(("fast_period", "fast_mult", "slow_period", "slow_mult"), for_candles(cfg, m).filter_dual))
+                                     for m in TIMEFRAMES if for_candles(cfg, m).filter_dual},
         "confirm_candle": cfg.confirm_candle,
         "confirm_minutes": cfg.confirm_minutes,
         "no_trade_minutes": cfg.no_trade_minutes,
@@ -73,6 +83,9 @@ def public_config(db_path: Path = DEFAULT_DB) -> dict:
         "st2_period": cfg.st2_period,
         "st2_fast_mult": cfg.st2_fast_mult,
         "st2_slow_mult": cfg.st2_slow_mult,
+        "st3_enabled": cfg.st3_enabled,
+        # the two dual-Supertrend strategies' settings, so the pages never hard-code them
+        "dual": {s: dict(zip(("fast_period", "fast_mult", "slow_period", "slow_mult"), dual_params(cfg, s))) for s in DUAL_STRATEGIES},
     }
 
 
@@ -165,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             key = parse_qs(url.query).get("strategy", ["bbrsi"])[0]
             self._json(paper_payload(load_config(), self.db_path, key if key in LANES else "bbrsi"))
         elif path == "/api/signals":
-            rows = list_signals(db_path=self.db_path)
+            rows = list_signals(SIGNAL_LIMIT, db_path=self.db_path)
             # each alert carries the paper trade it opened (how it ended: target, stop, signal, end of day), so the page can show
             # a suggestion and its outcome as one row
             keep = ("status", "exit_reason", "entry_premium", "exit_premium", "entry_spot", "exit_spot", "closed_at", "pnl_net", "note")

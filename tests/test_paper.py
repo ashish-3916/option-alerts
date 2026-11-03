@@ -360,7 +360,7 @@ def test_payload_compares_the_strategies_side_by_side(env):
     t.close_position("st2", "NIFTY", "SIGNAL", 24510.0)
     t.process_exits()
     p1, p2 = paper.paper_payload(cfg(), db, "bbrsi"), paper.paper_payload(cfg(), db, "st2")
-    assert [r["key"] for r in p1["compare"]] == ["bbrsi", "st2", "bbrsi@1", "st2@1"] and p1["compare"] == p2["compare"]
+    assert [r["key"] for r in p1["compare"]] == ["bbrsi", "st2", "st3", "bbrsi@1", "st2@1", "st3@1"] and p1["compare"] == p2["compare"]
     assert p1["account"]["open"] == 1 and p1["account"]["closed"] == 0
     assert p2["account"]["open"] == 0 and p2["account"]["closed"] == 1
     assert p1["open"][0]["to_stop"] == 100.0

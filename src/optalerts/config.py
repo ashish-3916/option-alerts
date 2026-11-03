@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -57,7 +57,11 @@ def entry_allowed(index: Index, ts, minutes: int) -> bool:
 STRATEGIES = {
     "bbrsi": "Bollinger + RSI",
     "st2": "Dual Supertrend",
+    "st3": "Dual Supertrend (fast)",
 }
+
+# Strategies 2 and 3 are the same rules (both Supertrends green = CE, both red = PE, they disagree = exit) with different settings.
+DUAL_STRATEGIES = ("st2", "st3")
 
 # Every strategy runs on each of these candle sizes (minutes), each with its own alerts and its own paper account.
 # A "lane" is one strategy on one candle size. The 5-minute lane keeps the plain strategy key ("bbrsi", "st2") so all the
@@ -99,6 +103,9 @@ class Config:
     supertrend: bool = True    # require the Supertrend trend to agree with the signal
     st_period: int = 10
     st_mult: float = 3.0
+    # Strategy 1's trend filter as a PAIR of Supertrends (fast_period, fast_mult, slow_period, slow_mult) that must both agree with the trade;
+    # None = the single (st_period, st_mult) one. for_candles sets it per candle size.
+    filter_dual: Optional[Tuple[int, float, int, float]] = None
     confirm_candle: bool = False  # wait for a red (PE) / green (CE) candle after the setup candle
     confirm_minutes: int = 1      # size of that confirmation candle (never larger than candle_minutes)
     no_trade_minutes: int = 10    # no NEW entries in the first / last this-many minutes of the session (exits still happen)
@@ -107,6 +114,11 @@ class Config:
     st2_period: int = 13
     st2_fast_mult: float = 2.0
     st2_slow_mult: float = 4.0
+    st3_enabled: bool = True          # strategy 3: the same rules as strategy 2 on faster Supertrends
+    st3_fast_period: int = 7
+    st3_fast_mult: float = 2.0
+    st3_slow_period: int = 10
+    st3_slow_mult: float = 3.0
     # Paper trading: every alert opens a SIMULATED position. Nothing here ever reaches a broker.
     paper_trading: bool = True
     paper_capital: float = 1_000_000.0       # starting balance of the simulated account (rupees)
@@ -115,6 +127,43 @@ class Config:
     paper_brokerage: float = 20.0            # flat rupees per executed order (entry and exit are one order each)
     paper_max_open_per_underlying: int = 1   # a new alert is skipped while this index already has a position open
     paper_squareoff_minutes: int = 5         # close everything this many minutes before the market closes
+
+
+def dual_params(cfg: "Config", strategy: str = "st2"):
+    """(fast period, fast multiplier, slow period, slow multiplier) of a dual-Supertrend strategy."""
+    if strategy == "st3":
+        return cfg.st3_fast_period, cfg.st3_fast_mult, cfg.st3_slow_period, cfg.st3_slow_mult
+    return cfg.st2_period, cfg.st2_fast_mult, cfg.st2_period, cfg.st2_slow_mult
+
+
+def dual_enabled(cfg: "Config", strategy: str) -> bool:
+    return cfg.st3_enabled if strategy == "st3" else cfg.st2_enabled
+
+
+# Strategy 1's RSI by candle size, as (period, oversold, overbought). A 1-minute chart is noisier, so it uses a faster RSI with wider
+# thresholds; every other candle size (5-minute included) uses the RSI_* settings from .env (default 14, 30 / 70). Bollinger Bands
+# stay 20, 2 (SMA basis) on every size. Strategy 2 is not affected.
+RSI_BY_TIMEFRAME = {1: (7, 20.0, 80.0)}
+
+
+# Strategy 1's trend filter by candle size: a pair of Supertrends, and a trade needs BOTH to agree with its direction (CE both green, PE
+# both red). 5-minute candles use Strategy 2's pair, (13, 2) and (13, 4) (it follows ST2_*); 1-minute candles use (10, 2) and (10, 3).
+# A candle size not listed here keeps the single Supertrend (ST_PERIOD, ST_MULT).
+FILTER_PAIR_BY_TIMEFRAME = {1: (10, 2.0, 10, 3.0)}
+DUAL_FILTER_TIMEFRAMES = (5, 1)
+
+
+def for_candles(cfg: "Config", minutes: int) -> "Config":
+    """The settings to run on `minutes`-minute candles: that candle size, a confirmation candle no larger than it, and its RSI."""
+    cfg = replace(cfg, candle_minutes=minutes, confirm_minutes=max(1, min(cfg.confirm_minutes, minutes)))
+    if minutes in RSI_BY_TIMEFRAME:
+        period, oversold, overbought = RSI_BY_TIMEFRAME[minutes]
+        cfg = replace(cfg, rsi_period=period, rsi_oversold=oversold, rsi_overbought=overbought)
+    if minutes in FILTER_PAIR_BY_TIMEFRAME:
+        cfg = replace(cfg, filter_dual=FILTER_PAIR_BY_TIMEFRAME[minutes])
+    elif minutes in DUAL_FILTER_TIMEFRAMES:
+        cfg = replace(cfg, filter_dual=dual_params(cfg, "st2"))   # follows Strategy 2's own settings
+    return cfg
 
 
 def load_config() -> Config:
@@ -149,6 +198,11 @@ def load_config() -> Config:
         st2_period=int(os.getenv("ST2_PERIOD", "13")),
         st2_fast_mult=float(os.getenv("ST2_FAST_MULT", "2")),
         st2_slow_mult=float(os.getenv("ST2_SLOW_MULT", "4")),
+        st3_enabled=os.getenv("STRATEGY_ST3", "1").strip().lower() not in ("0", "false", "no", "off"),
+        st3_fast_period=int(os.getenv("ST3_FAST_PERIOD", "7")),
+        st3_fast_mult=float(os.getenv("ST3_FAST_MULT", "2")),
+        st3_slow_period=int(os.getenv("ST3_SLOW_PERIOD", "10")),
+        st3_slow_mult=float(os.getenv("ST3_SLOW_MULT", "3")),
         paper_trading=os.getenv("PAPER_TRADING", "1").strip().lower() not in ("0", "false", "no", "off"),
         paper_capital=float(os.getenv("PAPER_CAPITAL", "1000000")),
         paper_lots=max(1, int(os.getenv("PAPER_LOTS", "2"))),

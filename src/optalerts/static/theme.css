@@ -21,6 +21,7 @@
   --banner-text: #f2cc60;
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 14px rgba(0, 0, 0, .18);
   --s2: #d2a8ff;
+  --s3: #f0883e;
 }
 
 :root[data-theme="light"] {
@@ -45,6 +46,7 @@
   --banner-text: #7d4e00;
   --shadow: 0 1px 2px rgba(31, 35, 40, .06), 0 4px 14px rgba(31, 35, 40, .06);
   --s2: #8250df;
+  --s3: #bc4c00;
 }
 
 .theme-toggle {
@@ -81,5 +83,6 @@ nav a:hover { color: var(--text); }
 /* strategy colours: Strategy 1 = accent, Strategy 2 = purple */
 .dot.bbrsi, .strat.bbrsi { --c: var(--accent); }
 .dot.st2, .strat.st2 { --c: var(--s2); }
+.dot.st3, .strat.st3 { --c: var(--s3); }
 .dot { background: var(--c); }
 .strat { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--c); border: 1px solid var(--c); }

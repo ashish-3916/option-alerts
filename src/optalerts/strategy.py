@@ -27,6 +27,7 @@ import pandas as pd
 
 from .config import Config
 from .indicators import bollinger, rsi, supertrend
+from .strategy_st2 import dual_states
 
 
 @dataclass
@@ -50,7 +51,8 @@ def evaluate(candles: pd.DataFrame, candle_time: datetime, cfg: Config) -> Optio
     With cfg.confirm_candle on, the result is a setup still waiting for `confirm()`."""
     closes, highs, lows = candles["close"], candles["high"], candles["low"]
     # Enough bars for the bands, RSI and Supertrend to settle, plus one for the "first candle" check.
-    if len(closes) < max(cfg.bb_period, cfg.rsi_period, cfg.st_period) * 2:
+    pair = cfg.filter_dual if cfg.supertrend else None
+    if len(closes) < max(cfg.bb_period, cfg.rsi_period, cfg.st_period, *((pair[0], pair[2]) if pair else ())) * 2:
         return None
 
     bb = bollinger(closes, cfg.bb_period, cfg.bb_std)
@@ -66,7 +68,14 @@ def evaluate(candles: pd.DataFrame, candle_time: datetime, cfg: Config) -> Optio
         return None
 
     trend = st_line = None
-    if cfg.supertrend:
+    if pair:
+        # both Supertrends of the pair must point the trade's way on the candle before the setup (a disagreement blocks it)
+        d = dual_states(highs, lows, closes, cfg, "st2", params=pair)
+        prior = int(d["state"].iloc[-2])
+        if prior != (1 if side == "BUY_CE" else -1):
+            return None
+        trend, st_line = prior, float(d["slow_line"].iloc[-1])
+    elif cfg.supertrend:
         st = supertrend(highs, lows, closes, cfg.st_period, cfg.st_mult)
         prior = st["direction"].iloc[-2]  # the candle before the setup candle
         if pd.isna(prior):

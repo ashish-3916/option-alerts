@@ -86,6 +86,13 @@
     <option value="BUY_CE">CE only</option>
     <option value="BUY_PE">PE only</option>
   </select>
+  <select id="f-status">
+    <option value="">Open and exited</option>
+    <option value="open">Open only</option>
+    <option value="exited">Exited only</option>
+    <option value="won">Exited, in profit</option>
+    <option value="lost">Exited, at a loss</option>
+  </select>
   <label><input type="checkbox" id="f-today"> Today only</label>
 </div>
 <div class="note">Click a suggestion to open its details and a chart. Option ₹ levels are estimates (assumed delta, no theta), not guarantees. Suggestions only.</div>
@@ -97,7 +104,7 @@ let data = [];
 let cfg = null;
 let seeded = false;
 let shownById = {};              // rows currently listed (paired Strategy 2 trades included), by id
-(location.hash.slice(1).split(",")).forEach(x => { const k = x.slice(0, -1), v = +x.slice(-1); if (k in { bbrsi: 1, st2: 1 } && [1, 5].includes(v)) window.__tf0 = Object.assign(window.__tf0 || {}, { [k]: v }); });
+(location.hash.slice(1).split(",")).forEach(x => { const k = x.slice(0, -1), v = +x.slice(-1); if (k in { bbrsi: 1, st2: 1, st3: 1 } && [1, 5].includes(v)) window.__tf0 = Object.assign(window.__tf0 || {}, { [k]: v }); });
 const open = new Set();          // ids of expanded suggestions, kept across the 5-second refresh
 const candlesBy = {};            // underlying -> candles, fetched when a suggestion of that index is opened
 const $ = id => document.getElementById(id);
@@ -109,18 +116,30 @@ const strategyOf = r => r.strategy || "bbrsi";               // the lane key: "s
 const baseOf = r => strategyOf(r).split("@")[0];
 const minutesOf = r => +(strategyOf(r).split("@")[1] || 5);
 const laneKey = (base, m) => m === 5 ? base : base + "@" + m;
-const tfBy = Object.assign({ bbrsi: 5, st2: 5 }, window.__tf0 || {});                            // the candle-size tab selected in each strategy section
+const isDualKey = k => k !== "bbrsi";                        // strategies 2 and 3 share their rules (both Supertrends agree)
+const isDual = r => baseOf(r) !== "bbrsi";
+const tfBy = Object.assign({ bbrsi: 5, st2: 5, st3: 5 }, window.__tf0 || {});                            // the candle-size tab selected in each strategy section
 const isExit = r => r.action === "EXIT";
 
-// The two strategies. Section text is filled from the live settings so it never disagrees with the engine.
+const rs = (c, m) => (c.rsi_by_timeframe && c.rsi_by_timeframe[m]) || { period: c.rsi_period, oversold: c.rsi_oversold, overbought: c.rsi_overbought };
+
+function dualBlurb(c, m, key, lead) {
+  const d = (c.dual && c.dual[key]) || { fast_period: c.st2_period, fast_mult: c.st2_fast_mult, slow_period: c.st2_period, slow_mult: c.st2_slow_mult };
+  return lead + " on " + m + "-minute candles: Supertrend(" + d.fast_period + ", " + d.fast_mult + ") and (" + d.slow_period + ", " + d.slow_mult +
+    ") both green → buy a call, both red → buy a put, they disagree → exit. No fixed stop or target.";
+}
+
+// The strategies. Section text is filled from the live settings so it never disagrees with the engine.
 const STRATS = [
   { key: "bbrsi", tag: "Strategy 1", title: "Bollinger + RSI",
     blurb: (c, m) => "Mean reversion on " + m + "-minute candles: a close outside the Bollinger Band (" + c.bb_period + ", " + c.bb_std +
-      ") with RSI(" + c.rsi_period + ") below " + c.rsi_oversold + " or above " + c.rsi_overbought + (c.supertrend ? ", taken only with the Supertrend(" +
-      c.st_period + ", " + c.st_mult + ") trend" : "") + ". Every alert carries a stop and a target." },
+      ") with RSI(" + rs(c, m).period + ") below " + rs(c, m).oversold + " or above " + rs(c, m).overbought + (!c.supertrend ? "" : (c.filter_pair_by_timeframe || {})[m]
+      ? ", taken only when both Supertrend(" + c.filter_pair_by_timeframe[m].fast_period + ", " + c.filter_pair_by_timeframe[m].fast_mult + ") and (" + c.filter_pair_by_timeframe[m].slow_period + ", " + c.filter_pair_by_timeframe[m].slow_mult + ") agree with the trade"
+      : ", taken only with the Supertrend(" + c.st_period + ", " + c.st_mult + ") trend") + ". Every alert carries a stop and a target." },
   { key: "st2", tag: "Strategy 2", title: "Dual Supertrend",
-    blurb: (c, m) => "Trend following on " + m + "-minute candles: Supertrend(" + c.st2_period + ", " + c.st2_fast_mult + ") and (" + c.st2_period + ", " +
-      c.st2_slow_mult + ") both green → buy a call, both red → buy a put, they disagree → exit. No fixed stop or target." },
+    blurb: (c, m) => dualBlurb(c, m, "st2", "Trend following") },
+  { key: "st3", tag: "Strategy 3", title: "Dual Supertrend (fast)",
+    blurb: (c, m) => dualBlurb(c, m, "st3", "Same rules as Strategy 2 on faster settings") },
 ];
 
 function el(tag, cls, text) {
@@ -180,7 +199,7 @@ function detail(r) {
     kv("Expiry", r.expiry || "–"),
     kv(isExit(r) ? "Premium at exit alert" : "Premium at alert", inr(r.option_ltp)));
   if (r.trade) {                                       // a Strategy 2 trade: entry, exit and result in one place
-    const x = r.exit, res = result(r), s2 = baseOf(r) === "st2";
+    const x = r.exit, res = result(r), s2 = isDual(r);
     const levels = s2 ? [] : [group("Levels (on " + r.underlying + ")",
         kv("Target", fmt(r.target_spot), "tgt"), kv("Stop", fmt(r.stop_spot), "sl"),
         kv("Risk : reward", r.risk_reward == null ? "–" : r.risk_reward.toFixed(2)))];
@@ -203,7 +222,7 @@ function detail(r) {
         kv("Held", Math.round((new Date(x.created_at) - new Date(r.created_at)) / 60000) + " min")) : "");
     return d;
   }
-  if (baseOf(r) === "st2") {
+  if (isDual(r)) {
     d.append(contract, group("Signal (on " + r.underlying + ")",
       kv("Action", isExit(r) ? "Exit the " + sideName(r.side) + " position" : "Enter a " + sideName(r.side) + " position"),
       kv("Why", r.note || "–"),
@@ -236,7 +255,7 @@ function detail(r) {
 
 // Mini chart: the stored candles around the signal candle, with entry / target / stop (strategy 1) or entry / exit (strategy 2).
 function drawMini(cv, r) {
-  const candles = candlesBy[candleKey(r)], st2 = baseOf(r) === "st2";
+  const candles = candlesBy[candleKey(r)], st2 = isDual(r);
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext("2d");
@@ -351,10 +370,10 @@ function pill(label, value, color) {
 function buildSections() {
   const root = $("sections"); root.replaceChildren();
   for (const s of STRATS) {
-    if (s.key === "st2" && cfg && cfg.st2_enabled === false) continue;
+    if (isDualKey(s.key) && cfg && cfg[s.key + "_enabled"] === false) continue;
     const sec = el("section", "strat-section");
     sec.id = "sec-" + s.key;
-    const head = el("div", "strat-head"); head.style.setProperty("--c", cssVar(s.key === "st2" ? "--s2" : "--accent"));
+    const head = el("div", "strat-head"); head.style.setProperty("--c", cssVar({ bbrsi: "--accent", st2: "--s2", st3: "--s3" }[s.key]));
     const left = el("div");
     const blurb = el("p", "", cfg ? s.blurb(cfg, tfBy[s.key]) : ""); blurb.id = "blurb-" + s.key;
     left.append(el("span", "strat " + s.key, s.tag), el("h2", "", s.title), blurb);
@@ -385,7 +404,7 @@ function renderRow(r) {
     const x = r.exit, res = result(r);
     const when = el("span", "", alertAt(r).slice(5, 16).replace("T", " ") + (x ? " → " + hm(alertAt(x)) : ""));
     const stateBox = el("span"), live = r.paper && r.paper.status === "OPEN";
-    stateBox.appendChild(x ? el("span", "state", x.fromPaper ? x.note : "closed") : live || baseOf(r) === "st2" ? el("span", "state live", "open") : el("span", "state", "alert only"));
+    stateBox.appendChild(x ? el("span", "state", x.fromPaper ? x.note : "closed") : live || isDual(r) ? el("span", "state live", "open") : el("span", "state", "alert only"));
     const money = el("span", "num");
     if (!x) money.textContent = inr(r.option_ltp);
     else if (res.prem == null) money.textContent = res.pts == null ? inr(r.option_ltp) : sgn(res.pts) + " pts";
@@ -403,7 +422,7 @@ function renderRow(r) {
   const box = el("div", "chartbox"), cv = el("canvas");
   cv.dataset.id = String(r.id);
   box.append(cv, el("div", "cap", "Stored " + r.underlying + " candles around the signal. Shaded = signal candle" +
-    (baseOf(r) === "st2" ? "; dashed line = the index price at the alert." : "; dashed lines = entry, target, stop.")));
+    (isDual(r) ? "; dashed line = the index price at the alert." : "; dashed lines = entry, target, stop.")));
   body.append(detail(r), box);
   item.append(head, body);
   return item;
@@ -411,6 +430,12 @@ function renderRow(r) {
 
 function render() {
   const side = $("f-side").value, und = $("f-und").value, onlyToday = $("f-today").checked, today = todayStr();
+  const status = $("f-status").value;
+  // a row passes the status filter by how its trade ended; an exited trade counts as "today" if it was entered OR exited today
+  const net = r => { const o = result(r); return o ? (o.net != null ? o.net : o.prem != null ? o.prem : o.pts) : null; };
+  const byStatus = r => !status || (status === "open" ? !isExit(r) && !r.exit : status === "exited" ? !!r.exit :
+    status === "won" ? !!r.exit && net(r) > 0 : !!r.exit && net(r) < 0);
+  const isToday = r => r.candle_time.startsWith(today) || (r.exit && r.exit.candle_time && r.exit.candle_time.startsWith(today));
   shownById = {};
   for (const s of STRATS) {
     const list = $("list-" + s.key);
@@ -425,10 +450,10 @@ function render() {
       tabs.appendChild(b);
     }
     $("blurb-" + s.key).textContent = cfg ? s.blurb(cfg, m) : "";
-    const mine = s.key === "st2" ? pairTrades(raw) : raw.map(asTrade);
+    const mine = isDualKey(s.key) ? pairTrades(raw) : raw.map(asTrade);
     const entries = mine.filter(r => !isExit(r));
     const pills = $("pills-" + s.key); pills.replaceChildren();
-    if (s.key === "st2") {
+    if (isDualKey(s.key)) {
       pills.append(pill("Trades", entries.length), pill("Open", entries.filter(r => !r.exit).length),
         pill("Today", mine.filter(r => r.candle_time.startsWith(today)).length),
         pill("BUY CE", entries.filter(r => r.side === "BUY_CE").length, cssVar("--ce")),
@@ -438,7 +463,7 @@ function render() {
         pill("BUY CE", mine.filter(r => r.side === "BUY_CE").length, cssVar("--ce")),
         pill("BUY PE", mine.filter(r => r.side === "BUY_PE").length, cssVar("--pe")));
     }
-    const shown = mine.filter(r => (!side || r.side === side) && (!und || r.underlying === und) && (!onlyToday || r.candle_time.startsWith(today)));
+    const shown = mine.filter(r => (!side || r.side === side) && (!und || r.underlying === und) && (!onlyToday || isToday(r)) && byStatus(r));
     shown.forEach(r => { shownById[String(r.id)] = r; });
     list.replaceChildren(...shown.map(renderRow));
     $("empty-" + s.key).hidden = shown.length > 0;
@@ -467,7 +492,7 @@ async function load() {
 
 window.addEventListener("resize", drawOpen);
 window.addEventListener("themechange", () => { buildSections(); render(); });
-for (const id of ["f-und", "f-side", "f-today"]) $(id).addEventListener("change", render);
+for (const id of ["f-und", "f-side", "f-status", "f-today"]) $(id).addEventListener("change", render);
 
 (async function init() {
   try { cfg = await (await fetch("/api/config", { cache: "no-store" })).json(); } catch (e) { cfg = null; }

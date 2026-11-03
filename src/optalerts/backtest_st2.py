@@ -1,6 +1,6 @@
 """Backtest Strategy 2 (dual Supertrend) on the last N days of real Kite candles. Nothing here places an order.
 
-Run:  python -m optalerts.backtest_st2 [--days 7] [--lots 2] [--candle-minutes 5]      (needs today's cached Kite login)
+Run:  python -m optalerts.backtest_st2 [--strategy st2|st3] [--days 7] [--lots 2] [--candle-minutes 5]      (needs today's cached Kite login)
 
 What is replayed
   * States:  Supertrend(13, 2) and Supertrend(13, 4) on the index candles (5-minute by default). Both up = hold a CE, both down =
@@ -25,7 +25,8 @@ import pandas as pd
 from .backtest import (API_PAUSE, WARMUP_DAYS, Bar, OptionSeries, _bars_from_kite, result_path, save, summarize)
 from .config import INDICES, Config, Index, entry_allowed, load_config
 from .instruments import load_options, pick_option, resolve_token
-from .strategy_st2 import FLAT, dual_states, step
+from .config import dual_params
+from .strategy_st2 import FLAT, dual_states, step, warmup_candles
 
 ASSUMPTIONS = [
     "Both Supertrends are computed on real index candles with the same code the live app uses. A position "
@@ -43,12 +44,13 @@ ASSUMPTIONS = [
 ]
 
 
-def find_trades_for_bars(bars: List[Bar], cfg: Config, window_start: datetime, index: Optional[Index] = None) -> List[dict]:
+def find_trades_for_bars(bars: List[Bar], cfg: Config, window_start: datetime, index: Optional[Index] = None,
+                         strategy: str = "st2") -> List[dict]:
     """Replay the state machine over one index's candles. Returns position records:
     {side, entry_i, exit_i, exit_reason}, indexes into `bars`. Entries on the last candle of a day are dropped."""
     frame = pd.DataFrame({"high": [b.high for b in bars], "low": [b.low for b in bars], "close": [b.close for b in bars]})
-    states = dual_states(frame["high"], frame["low"], frame["close"], cfg)["state"].tolist()
-    warm = cfg.st2_period * 3
+    states = dual_states(frame["high"], frame["low"], frame["close"], cfg, strategy)["state"].tolist()
+    warm = warmup_candles(cfg, strategy)
     out: List[dict] = []
     position, entry_i, prev = FLAT, None, FLAT
     for i, b in enumerate(bars):
@@ -76,7 +78,7 @@ def find_trades_for_bars(bars: List[Bar], cfg: Config, window_start: datetime, i
     return out
 
 
-def run(kite, cfg: Config, days: int = 7, lots: int = 2, now: Optional[datetime] = None, log=print) -> dict:
+def run(kite, cfg: Config, days: int = 7, lots: int = 2, now: Optional[datetime] = None, log=print, strategy: str = "st2") -> dict:
     now = now or datetime.now()
     window_start = now - timedelta(days=days)
     interval = f"{cfg.candle_minutes}minute" if cfg.candle_minutes > 1 else "minute"
@@ -115,7 +117,7 @@ def run(kite, cfg: Config, days: int = 7, lots: int = 2, now: Optional[datetime]
         time.sleep(API_PAUSE)
         bars = _bars_from_kite(hist, now, cfg.candle_minutes)
         trading_days = max(trading_days, len({b.start.date() for b in bars if b.start >= window_start}))
-        positions = find_trades_for_bars(bars, cfg, window_start, index)
+        positions = find_trades_for_bars(bars, cfg, window_start, index, strategy)
         entries += len(positions)
         log(f"[{name}] {len(bars)} candles, {len(positions)} positions in the last {days} days")
         for p in positions:
@@ -153,12 +155,13 @@ def run(kite, cfg: Config, days: int = 7, lots: int = 2, now: Optional[datetime]
             })
     trades.sort(key=lambda t: t["entry_time"])
     return {
-        "strategy": "st2", "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "strategy": strategy, "generated_at": datetime.now().isoformat(timespec="seconds"),
         "days": days, "lots": lots, "trading_days": trading_days,
         "period": {"from": window_start.isoformat(timespec="seconds"), "to": now.isoformat(timespec="seconds")},
         "params": {
             "underlyings": list(cfg.underlyings), "candle_minutes": cfg.candle_minutes, "st2_period": cfg.st2_period,
             "st2_fast_mult": cfg.st2_fast_mult, "st2_slow_mult": cfg.st2_slow_mult,
+            "dual": dict(zip(("fast_period", "fast_mult", "slow_period", "slow_mult"), dual_params(cfg, strategy))),
         },
         "signals_total": entries, "skipped": skipped, "assumptions": ASSUMPTIONS, "trades": trades,
         **summarize(trades),
@@ -169,14 +172,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Backtest the dual Supertrend strategy on recent 5-minute candles (no orders are placed).")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--lots", type=int, default=2)
+    ap.add_argument("--strategy", choices=("st2", "st3"), default="st2", help="st2 = Supertrend (13,2)/(13,4), st3 = (7,2)/(10,3)")
     ap.add_argument("--candle-minutes", type=int, default=5, help="candle size for this run only; the live app stays on CANDLE_MINUTES")
     ap.add_argument("--out", type=Path, help="result file (default: data/backtest_st2_<N>min.json, which the dashboard shows)")
     args = ap.parse_args()
 
     from .auth import get_kite
     cfg = replace(load_config(), candle_minutes=args.candle_minutes)  # 5 unless asked; the live app is not affected
-    result = run(get_kite(cfg), cfg, args.days, args.lots)
-    out = args.out or result_path(cfg.candle_minutes, strategy="st2")
+    result = run(get_kite(cfg), cfg, args.days, args.lots, strategy=args.strategy)
+    out = args.out or result_path(cfg.candle_minutes, strategy=args.strategy)
     save(result, out)
     s = result["summary"]
     print(f"\n{s['trades']} trades | total P&L ₹{s['total_pnl']:,.2f} | win rate {s['win_rate']}% | max drawdown ₹{s['max_drawdown']:,.2f}")

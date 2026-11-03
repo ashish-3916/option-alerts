@@ -217,17 +217,18 @@ function render() {
   const p = data.params;
   const common = "Last " + data.days + " days (" + data.trading_days + " trading sessions, " + data.period.from.slice(0, 10) + " to " +
     data.period.to.slice(0, 10) + "), " + data.lots + " lots per trade, " + p.underlyings.join(", ") + " on " + p.candle_minutes + "-min candles. ";
-  const reRun = strategy === "st2" ? "python -m optalerts.backtest_st2 --days " + data.days + " --lots " + data.lots + " --candle-minutes " + MINUTES
+  const reRun = isDual() ? "python -m optalerts.backtest_st2 --strategy " + strategy + " --days " + data.days + " --lots " + data.lots + " --candle-minutes " + MINUTES
                                    : "python -m optalerts.backtest --days " + data.days + " --lots " + data.lots + " --candle-minutes " + MINUTES;
-  $("intro").textContent = common + (strategy === "st2"
-    ? "Dual Supertrend(" + p.st2_period + "): both " + p.st2_fast_mult + " and " + p.st2_slow_mult + " green = hold a call, both red = hold a put, they disagree = flat. " +
+  $("intro").textContent = common + (isDual()
+    ? (() => { const d = p.dual || { fast_period: p.st2_period, fast_mult: p.st2_fast_mult, slow_period: p.st2_period, slow_mult: p.st2_slow_mult };
+        return "Dual Supertrend, fast (" + d.fast_period + ", " + d.fast_mult + ") and slow (" + d.slow_period + ", " + d.slow_mult + "): both"; })() + " green = hold a call, both red = hold a put, they disagree = flat. " +
       "Enters when the state changes, exits when it no longer matches, squares off before the close."
     : "Bollinger(" + p.bb_period + ", " + p.bb_std + ") + RSI(" + p.rsi_period + ") " + p.rsi_oversold + "/" + p.rsi_overbought +
       (p.supertrend ? ", Supertrend(" + p.st_period + ", " + p.st_mult + ") trend filter" : ", no trend filter") +
       (p.confirm_candle ? ", confirmed by a red/green " + p.confirm_minutes + "-min candle" : ", no confirmation candle") + ". ") +
     " Run " + data.generated_at.replace("T", " ") + ". Re-run: " + reRun;
   $("cmd").textContent = reRun;
-  document.body.classList.toggle("st2", strategy === "st2");
+  document.body.classList.toggle("st2", isDual());
 
   const cards = $("cards"); cards.replaceChildren();
   cards.append(
@@ -238,7 +239,7 @@ function render() {
     stat("Average win", signed(s.avg_win), "tgt"),
     stat("Average loss", signed(s.avg_loss), "sl"),
     stat("Max drawdown", inr(-s.max_drawdown), s.max_drawdown > 0 ? "sl" : ""),
-    strategy === "st2"
+    isDual()
       ? stat("Exits: signal flip / end of day", (s.by_exit.SIGNAL || 0) + " / " + (s.by_exit.EOD || 0))
       : stat("Exits: target / stop / end of day", s.by_exit.TARGET + " / " + s.by_exit.STOP + " / " + s.by_exit.EOD),
   );
@@ -281,7 +282,7 @@ function render() {
   const names = { no_time_to_exit: "signal on the last candle of the day, no time to exit",
                   no_option_data: "no option price at the entry candle", no_entry_candle: "no index candle at the entry time", no_option_contract: "no matching option contract",
                   no_exit_price: "no option price at exit" };
-  $("skipped").textContent = data.signals_total + (strategy === "st2" ? " positions opened by the signal" : " setups found") +
+  $("skipped").textContent = data.signals_total + (isDual() ? " positions opened by the signal" : " setups found") +
     (p.confirm_candle ? "; " + (data.unconfirmed || 0) + " dropped because the " + p.confirm_minutes + "-min confirmation candle had the wrong colour" : "") +
     "; " + s.trades + " became trades." +
     (sk.length ? " Skipped: " + sk.map(([k, v]) => v + " (" + (names[k] || k) + ")").join(", ") + "." : "");
@@ -583,7 +584,8 @@ $("tc-chart").addEventListener("mouseleave", () => { tcHover = null; if (tcSel !
 window.addEventListener("resize", () => { if (tc && !$("tc-panel").hidden) { drawTcEquity(); drawTcChart(); } });
 window.addEventListener("themechange", () => { if (tc && !$("tc-panel").hidden) { drawTcEquity(); drawTcChart(); } });
 
-const STRATS = [{ key: "bbrsi", label: "Strategy 1 · Bollinger + RSI" }, { key: "st2", label: "Strategy 2 · Dual Supertrend" }];
+const STRATS = [{ key: "bbrsi", label: "Strategy 1 · Bollinger + RSI" }, { key: "st2", label: "Strategy 2 · Dual Supertrend" }, { key: "st3", label: "Strategy 3 · Dual Supertrend (fast)" }];
+const isDual = () => strategy !== "bbrsi";
 let MINUTES = [3, 5].includes(+location.hash.split("-")[1]) ? +location.hash.split("-")[1] : 5;   // backtest candle size (live app stays 5)
 const wanted = location.hash.slice(1).split("-")[0];
 let strategy = STRATS.some(x => x.key === wanted) ? wanted : "bbrsi";
@@ -613,7 +615,7 @@ function load() {
       else {
         data = null; $("content").hidden = true; $("empty").hidden = false;
         $("tc-panel").hidden = true;
-        $("cmd").textContent = (strategy === "st2" ? "python -m optalerts.backtest_st2" : "python -m optalerts.backtest") + " --days 7 --lots 2 --candle-minutes " + MINUTES;
+        $("cmd").textContent = (isDual() ? "python -m optalerts.backtest_st2 --strategy " + strategy : "python -m optalerts.backtest") + " --days 7 --lots 2 --candle-minutes " + MINUTES;
       }
     })
     .catch(() => { $("content").hidden = true; $("empty").hidden = false; });

@@ -44,6 +44,9 @@
   tr.cur td { background:var(--code-bg); }
   .empty { padding:24px; text-align:center; color:var(--muted); }
   details summary { cursor:pointer; color:var(--muted); }
+  th[data-k] { cursor: pointer; user-select: none; }
+  th[data-k]::after { content: attr(data-arrow); }
+  th[data-k].sorted { color: var(--text); }
 </style>
 </head>
 <body>
@@ -64,6 +67,13 @@
         <thead><tr><th>Strategy</th><th class="num">Account value</th><th class="num">Return</th><th class="num">Realized (₹)</th><th class="num">Open P&amp;L (₹)</th>
           <th class="num">Open</th><th class="num">Closed trades</th><th class="num">Win rate</th><th class="num">Profit factor</th><th class="num">Max drawdown</th></tr></thead>
         <tbody id="compare"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>Cumulative profit / loss by index <span class="muted">(closed trades, net of slippage and charges; each cell shows trades and wins)</span></h2>
+      <div class="tablewrap"><table>
+        <thead id="byindex-head"></thead>
+        <tbody id="byindex"></tbody>
       </table></div>
     </div>
     <div class="switch"><div class="seg" id="seg"></div><div class="seg" id="seg-min"></div><span class="muted">Everything below is for the selected strategy and candle size. Each combination has its own account.</span></div>
@@ -93,9 +103,11 @@
       <h2>Closed trades <span class="muted" id="closed-note"></span></h2>
       <div class="tablewrap"><table>
         <thead><tr>
-          <th>Opened</th><th>Closed</th><th>Index</th><th>Suggestion</th><th>Contract</th><th class="num">Qty</th>
-          <th class="num">Entry ₹</th><th class="num">Exit ₹</th><th>Exit</th><th class="num">Held</th>
-          <th class="num">Gross (₹)</th><th class="num">Charges (₹)</th><th class="num">Net P&amp;L (₹)</th>
+          <th data-k="opened_at">Opened</th><th data-k="closed_at">Closed</th><th data-k="underlying">Index</th><th data-k="side">Suggestion</th>
+          <th data-k="tradingsymbol">Contract</th><th class="num" data-k="qty">Qty</th>
+          <th class="num" data-k="entry_premium">Entry ₹</th><th class="num" data-k="exit_premium">Exit ₹</th><th data-k="exit_reason">Exit</th>
+          <th class="num" data-k="held">Held</th>
+          <th class="num" data-k="pnl_gross">Gross (₹)</th><th class="num" data-k="charges">Charges (₹)</th><th class="num" data-k="pnl_net">Net P&amp;L (₹)</th>
         </tr></thead>
         <tbody id="closed"></tbody>
       </table></div>
@@ -117,6 +129,7 @@
 </main>
 
 <script>
+const closedSort = { key: "closed_at", dir: -1 };   // newest closed first until a heading is clicked
 const $ = id => document.getElementById(id);
 let data = null;
 
@@ -152,12 +165,12 @@ function render() {
   if (off) return;
   const a = data.account, st = data.stats.summary, s = data.settings;
 
-  $("intro").textContent = "On " + minutes + "-minute candles. " + (strategy === "st2"
-    ? "A simulated account that follows the Dual Supertrend signals: it buys the suggested option when both Supertrends agree and sells when they " +
+  $("intro").textContent = "On " + minutes + "-minute candles. " + (strategy !== "bbrsi"
+    ? "A simulated account that follows the " + (strategy === "st3" ? "fast Dual Supertrend (Strategy 3)" : "Dual Supertrend") + " signals: it buys the suggested option when both Supertrends agree and sells when they " +
       "disagree (or turn the other way), or " + s.squareoff_minutes + " minutes before the close, whichever comes first. No fixed stop or target."
     : "A simulated account that takes every alert automatically: it buys the suggested option when the alert fires and " +
       "sells at the stop, the target, or " + s.squareoff_minutes + " minutes before the close, whichever comes first.");
-  renderCompare();
+  renderCompare(); renderByIndex();
 
   const cards = $("cards"); cards.replaceChildren();
   cards.append(
@@ -188,11 +201,21 @@ function render() {
     ob.appendChild(tr);
   }
 
-  // closed trades
+  // closed trades (sortable: click a heading; the choice survives the page's refreshes)
   const cb = $("closed"); cb.replaceChildren();
   $("closed-empty").hidden = data.closed.length > 0;
-  $("closed-note").textContent = data.closed.length ? "(" + data.closed.length + ", newest first; P&L is after slippage and charges)" : "";
-  for (const t of data.closed) {
+  $("closed-note").textContent = data.closed.length ? "(" + data.closed.length + "; click a column heading to sort; P&L is after slippage and charges)" : "";
+  const held = t => new Date(t.closed_at) - new Date(t.opened_at);
+  const closedRows = data.closed.slice().sort((a, b) => {
+    const k = closedSort.key, va = k === "held" ? held(a) : a[k], vb = k === "held" ? held(b) : b[k];
+    const c = va == null ? (vb == null ? 0 : -1) : vb == null ? 1 : typeof va === "number" ? va - vb : String(va).localeCompare(String(vb));
+    return closedSort.dir * c;
+  });
+  document.querySelectorAll("th[data-k]").forEach(th => {
+    th.classList.toggle("sorted", th.dataset.k === closedSort.key);
+    th.dataset.arrow = th.dataset.k === closedSort.key ? (closedSort.dir > 0 ? " ▲" : " ▼") : "";
+  });
+  for (const t of closedRows) {
     const tr = el("tr");
     const tdExit = el("td"); tdExit.appendChild(el("span", "tag " + t.exit_reason, t.exit_reason === "EOD" ? "END OF DAY" : t.exit_reason === "SIGNAL" ? "SIGNAL FLIP" : t.exit_reason));
     tdExit.title = t.note || "";
@@ -259,10 +282,38 @@ function drawEquity() {
 
 // the selected strategy and candle size; the account key is "st2" for 5-minute candles and "st2@1" for 1-minute ones
 const [strategy0, minutes0] = location.hash.slice(1).split("-");
-let strategy = ["bbrsi", "st2"].includes(strategy0) ? strategy0 : "bbrsi";
+let strategy = ["bbrsi", "st2", "st3"].includes(strategy0) ? strategy0 : "bbrsi";
 let minutes = +minutes0 === 1 ? 1 : 5;
 const lane = () => minutes === 5 ? strategy : strategy + "@" + minutes;
 const setHash = () => { location.hash = strategy + (minutes === 5 ? "" : "-" + minutes); };
+
+function renderByIndex() {
+  const bi = data.by_index, head = $("byindex-head"), body = $("byindex"); head.replaceChildren(); body.replaceChildren();
+  const hr = el("tr"); hr.append(el("th", "", "Index"));
+  for (const l of bi.lanes) hr.append(el("th", "num", l.label));
+  hr.append(el("th", "num", "All strategies")); head.appendChild(hr);
+  const totals = {}; let grand = 0, grandTrades = 0;
+  const show = c => c.trades ? signed(c.net) + "  (" + c.trades + " / " + c.wins + "W)" : "–";
+  for (const r of bi.rows) {
+    const tr = el("tr"); tr.append(el("td", "", r.index));
+    let sum = 0, n = 0;
+    for (const l of bi.lanes) {
+      const c = r.cells[l.key]; sum += c.net; n += c.trades;
+      const t = totals[l.key] = totals[l.key] || { net: 0, trades: 0, wins: 0 };
+      t.net += c.net; t.trades += c.trades; t.wins += c.wins;
+      tr.append(cell(show(c), "num " + cls(c.net)));
+    }
+    grand += sum; grandTrades += n;
+    tr.append(cell(n ? signed(sum) + "  (" + n + ")" : "–", "num " + cls(sum)));
+    body.appendChild(tr);
+  }
+  if (bi.rows.length) {
+    const tr = el("tr", "cur"); tr.append(el("td", "", "All indices"));
+    for (const l of bi.lanes) { const t = totals[l.key]; tr.append(cell(show(t), "num " + cls(t.net))); }
+    tr.append(cell(signed(grand) + "  (" + grandTrades + ")", "num " + cls(grand)));
+    body.appendChild(tr);
+  }
+}
 
 function renderCompare() {
   const tb = $("compare"); tb.replaceChildren();
@@ -306,6 +357,12 @@ window.addEventListener("resize", drawEquity);
 window.addEventListener("themechange", drawEquity);
 load();
 setInterval(load, 3000);
+document.querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k;
+  closedSort.dir = closedSort.key === k ? -closedSort.dir : (["opened_at", "closed_at", "qty", "entry_premium", "exit_premium", "held", "pnl_gross", "charges", "pnl_net"].includes(k) ? -1 : 1);
+  closedSort.key = k;
+  if (typeof load === "function") load();
+}));
 </script>
 </body>
 </html>
