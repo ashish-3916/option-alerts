@@ -3,9 +3,11 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from typing import Optional
 
 import requests
 
+from . import settings
 from .config import Config
 
 # Text goes in as argv, never spliced into the script, so quotes/backslashes in it are harmless.
@@ -38,9 +40,13 @@ class Notifier:
         self.chat_id = cfg.telegram_chat_id
         self.desktop = cfg.desktop_notify
 
-    def send(self, text: str, title: str = "OptionsRec") -> None:
+    def send(self, text: str, title: str = "OptionsRec", lane: Optional[str] = None) -> None:
+        """Always printed to the engine log. Pushed to the desktop / Telegram only for the lanes (strategy + candle size) the dashboard's
+        notification filter lets through; `lane` None (not tied to a strategy) is never filtered."""
         print(f"\n🔔 {text}\n", flush=True)
-        if self.desktop:
+        if lane is not None and lane not in settings.notify_lanes():
+            return
+        if settings.get("desktop_notify", self.desktop):   # the dashboard's switch, else the .env value
             desktop_notify(title, text)
         if not (self.token and self.chat_id):
             return

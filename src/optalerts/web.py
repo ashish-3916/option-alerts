@@ -2,6 +2,7 @@
 
 Run:  python -m optalerts.web [--port 8000]   then open http://127.0.0.1:8000
 Binds to localhost only. There are no order or trade endpoints, by design (the paper-trading page only displays simulated trades).
+The only write is POST /api/settings, which flips the desktop-notification switch.
 """
 from __future__ import annotations
 
@@ -16,8 +17,9 @@ import pandas as pd
 
 import re
 
+from . import settings
 from .backtest import RESULT_DIR, result_path
-from .config import (BASE_TIMEFRAME, DUAL_STRATEGIES, INDICES, LANES, STRATEGIES, TIMEFRAMES, Config, dual_params, for_candles,
+from .config import (BASE_TIMEFRAME, DUAL_STRATEGIES, INDICES, LANE_LABELS, LANES, STRATEGIES, TIMEFRAMES, Config, dual_params, for_candles,
                      load_config)
 from .indicators import bollinger, rsi, supertrend
 from .paper import paper_payload
@@ -119,6 +121,7 @@ def candles_payload(underlying: str, cfg: Config, db_path: Path = DEFAULT_DB, mi
 class Handler(BaseHTTPRequestHandler):
     db_path = DEFAULT_DB
     backtest_dir = RESULT_DIR
+    settings_path = settings.SETTINGS_FILE
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
@@ -141,6 +144,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, body, ctype)
         elif path == "/api/config":
             self._json(public_config(self.db_path))
+        elif path == "/api/settings":
+            self._json(self._settings())
         elif path == "/api/backtests":
             found = sorted(int(m.group(1)) for f in Path(self.backtest_dir).glob("backtest_*min.json")
                            if (m := re.fullmatch(r"backtest_(\d+)min\.json", f.name)))
@@ -199,6 +204,39 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(candles_payload(underlying, cfg, self.db_path, minutes))
         else:
             self._send(404, b"not found", "text/plain")
+
+    def _settings(self) -> dict:
+        return {"desktop_notify": bool(settings.get("desktop_notify", load_config().desktop_notify, self.settings_path)),
+                "notify_lanes": settings.notify_lanes(self.settings_path),
+                "lanes": [{"key": k, "label": v} for k, v in LANE_LABELS.items()]}
+
+    def do_POST(self) -> None:  # noqa: N802
+        """The one write the dashboard allows: the desktop-notification switch. Nothing here can place or change a trade.
+        It needs a JSON body and a localhost Host header; a web page on another site cannot send that (the JSON content type
+        forces a cross-site preflight, which this server never answers)."""
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if urlparse(self.path).path != "/api/settings":
+            self._send(404, b"not found", "text/plain")
+        elif host not in ("127.0.0.1", "localhost") or (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
+            self._send(403, b"forbidden", "text/plain")
+        else:
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+                known = ("desktop_notify", "notify_lanes")
+                if not isinstance(body, dict) or not body or any(k not in known for k in body):
+                    raise ValueError("send desktop_notify and/or notify_lanes")
+                if "desktop_notify" in body and not isinstance(body["desktop_notify"], bool):
+                    raise ValueError("desktop_notify must be true or false")
+                if "notify_lanes" in body and not (isinstance(body["notify_lanes"], list) and all(k in LANES for k in body["notify_lanes"])):
+                    raise ValueError("notify_lanes must be a list of lane keys")
+            except (ValueError, TypeError) as e:
+                self._json({"error": str(e)}, 400)
+                return
+            if "desktop_notify" in body:
+                settings.set_bool("desktop_notify", body["desktop_notify"], self.settings_path)
+            if "notify_lanes" in body:
+                settings.set_notify_lanes(body["notify_lanes"], self.settings_path)
+            self._json(self._settings())
 
     def log_message(self, fmt, *args) -> None:  # keep the terminal quiet
         pass

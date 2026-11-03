@@ -40,3 +40,108 @@ def test_web_serves_page_and_api_and_no_write_routes(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_notification_switch_is_the_only_write_and_the_notifier_obeys_it(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+    from urllib.request import Request
+    from optalerts import notifier, settings
+
+    class H(Handler):
+        db_path = tmp_path / "s.db"
+        settings_path = tmp_path / "settings.json"
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}/api/settings"
+
+    def post(body, ctype="application/json", path="/api/settings"):
+        req = Request(f"http://127.0.0.1:{port}{path}", data=body, method="POST", headers={"Content-Type": ctype})
+        return urlopen(req)
+    try:
+        assert json.loads(urlopen(base).read())["desktop_notify"] in (True, False)
+        assert json.loads(post(b'{"desktop_notify": false}').read())["desktop_notify"] is False
+        assert json.loads(urlopen(base).read())["desktop_notify"] is False
+        for bad, ctype, path, code in [(b'{"desktop_notify": "yes"}', "application/json", "/api/settings", 400),
+                                       (b'{"desktop_notify": true}', "text/plain", "/api/settings", 403),
+                                       (b'{}', "application/json", "/api/settings", 400),
+                                       (b'{"desktop_notify": true}', "application/json", "/api/signals", 404)]:
+            try:
+                post(bad, ctype, path)
+                raise AssertionError("expected an error")
+            except HTTPError as e:
+                assert e.code == code
+        assert json.loads(urlopen(base).read())["desktop_notify"] is False   # rejected writes changed nothing
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # the notifier reads the saved switch on every alert; with no file the .env value applies
+    shown = []
+    monkeypatch.setattr(notifier, "desktop_notify", lambda t, b: shown.append(t))
+    path = tmp_path / "n.json"
+    monkeypatch.setattr(settings, "SETTINGS_FILE", path)
+    n = notifier.Notifier(type("C", (), {"telegram_bot_token": "", "telegram_chat_id": "", "desktop_notify": True})())
+    n.send("a")
+    settings.set_bool("desktop_notify", False, path)
+    n.send("b")
+    settings.set_bool("desktop_notify", True, path)
+    n.send("c")
+    assert shown == ["OptionsRec", "OptionsRec"]
+
+
+def test_notification_filter_by_lane(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+    from urllib.request import Request
+    from optalerts import notifier, settings
+    from optalerts.config import LANES
+
+    path = tmp_path / "f.json"
+    monkeypatch.setattr(settings, "SETTINGS_FILE", path)
+    assert settings.notify_lanes() == list(LANES)                      # no filter saved: every lane notifies
+    settings.set_notify_lanes(["st2@1", "bbrsi", "bbrsi"])
+    assert settings.notify_lanes() == ["bbrsi", "st2@1"]               # app order, no duplicates
+    try:
+        settings.set_notify_lanes(["nonsense"])
+        raise AssertionError("expected KeyError")
+    except KeyError:
+        pass
+    settings.set_notify_lanes([])
+    assert settings.notify_lanes() == []                               # an empty list means none, not "all"
+
+    shown = []
+    monkeypatch.setattr(notifier, "desktop_notify", lambda t, b: shown.append(t))
+    n = notifier.Notifier(type("C", (), {"telegram_bot_token": "", "telegram_chat_id": "", "desktop_notify": True})())
+    n.send("x", title="none", lane="st2")
+    settings.set_notify_lanes(["st2"])
+    n.send("x", title="st2 yes", lane="st2")
+    n.send("x", title="st3 no", lane="st3")
+    n.send("x", title="st2 1-min no", lane="st2@1")
+    n.send("x", title="no lane", lane=None)                            # not tied to a strategy: never filtered
+    assert shown == ["st2 yes", "no lane"]
+
+    class H(Handler):
+        db_path = tmp_path / "s.db"
+        settings_path = path
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(body):
+        return json.loads(urlopen(Request(f"http://127.0.0.1:{port}/api/settings", data=json.dumps(body).encode(), method="POST",
+                                          headers={"Content-Type": "application/json"})).read())
+    try:
+        d = post({"notify_lanes": ["st3", "bbrsi@1"]})
+        assert d["notify_lanes"] == ["st3", "bbrsi@1"] and len(d["lanes"]) == 6
+        assert json.loads(urlopen(f"http://127.0.0.1:{port}/api/settings").read())["notify_lanes"] == ["st3", "bbrsi@1"]
+        try:
+            post({"notify_lanes": ["nope"]})
+            raise AssertionError("expected 400")
+        except HTTPError as e:
+            assert e.code == 400
+        assert settings.notify_lanes() == ["st3", "bbrsi@1"]
+    finally:
+        server.shutdown()
+        server.server_close()

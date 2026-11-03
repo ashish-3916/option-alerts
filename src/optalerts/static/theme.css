@@ -61,6 +61,16 @@
   font-size: 13px;
 }
 .theme-toggle:hover { border-color: var(--accent); }
+.notif-toggle + .notif-filter, .notif-filter + .theme-toggle { margin-left: 8px; }   /* the notification switch takes the auto margin; the rest sit beside it */
+.notif-panel { position: absolute; right: 24px; top: 100%; z-index: 20; background: var(--card); border: 1px solid var(--line);
+               border-radius: 8px; padding: 10px 14px; min-width: 250px; box-shadow: var(--shadow); font-size: 13px; }
+.notif-panel[hidden] { display: none; }
+.np-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.np-row { display: block; padding: 3px 0; cursor: pointer; }
+.np-bar { display: flex; gap: 8px; margin: 8px 0 6px; }
+.np-bar button { background: var(--inset); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 12px; cursor: pointer; font: inherit; }
+.np-bar button:hover { border-color: var(--accent); }
+.np-note { display: block; color: var(--muted); font-size: 11px; }
 
 /* the app name, same on every page */
 h1.brand { letter-spacing:-.01em; }

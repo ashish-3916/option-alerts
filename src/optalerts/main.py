@@ -316,7 +316,7 @@ def main() -> None:
                 notifier.send(f"EXIT {side.replace('_', ' ')}: {opt.get('tradingsymbol', name)}"
                               f"{f' @ ₹{ltp}' if ltp is not None else ''}\n{name} {spot:.2f} | {why}"
                               + (f"\nPaper trade: closing {closed} position(s)" if closed else ""),
-                              title=f"{name} EXIT ({label}){lane.tag}{late_tag}")
+                              title=f"{name} EXIT ({label}){lane.tag}{late_tag}", lane=skey)
             run.option = None
         if "ENTER" in action and not rec_enter:
             run.position, run.day = new_pos, day
@@ -347,7 +347,7 @@ def main() -> None:
                 f"{f' @ ₹{ltp}' if ltp is not None else ''}\n{name} {spot:.2f} | Supertrend({fp}, "
                 f"{fm:g}) and ({sp}, {sm:g}) both "
                 f"{'green' if new_pos == 1 else 'red'} on {lane.minutes}-min candles\nExit when the two disagree (no fixed stop or target)" + paper_line,
-                title=f"{name} {side.replace('_', ' ')} ({label}){lane.tag}{late_tag}")
+                title=f"{name} {side.replace('_', ' ')} ({label}){lane.tag}{late_tag}", lane=skey)
         run.position, run.day = new_pos, day
 
     def emit_signal(st: UnderlyingState, lane: Lane, sig: Signal, caught_up: bool = False) -> None:
@@ -415,7 +415,7 @@ def main() -> None:
             notifier.send(
                 f"{name} {sig.side.replace('_', ' ')} signal @ {sig.spot:.2f} (no option contract found)\n"
                 + levels_text(lv, False) + paper_text(sid, lv, None, None),
-                title=title,
+                title=title, lane=skey,
             )
             return
         ltp = option_price_at(st, lane, opt["tradingsymbol"], sig.time) if caught_up else None
@@ -437,7 +437,7 @@ def main() -> None:
             f"{sig.bb_upper:.2f} | RSI {sig.rsi:.1f}\n"
             + trend_text(sig) + confirm_text(sig) + levels_text(lv, True) + "\n"
             f"candle {sig.time:%Y-%m-%d %H:%M} ({lane.minutes}-min)" + paper_text(sid, lv, opt, ltp),
-            title=title,
+            title=title, lane=skey,
         )
 
     def catch_up(st: UnderlyingState, lane: Lane, strat: str) -> None:

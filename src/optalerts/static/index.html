@@ -25,6 +25,11 @@
   .strat-section { padding:0 24px 10px; }
   .strat-head { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:10px;
                 padding:14px 18px; margin:6px 0 10px; display:flex; gap:18px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+  .strat-head { cursor:pointer; user-select:none; }
+  .strat-head:hover { border-color:var(--muted); }
+  .strat-head .chev { color:var(--muted); font-size:14px; display:inline-block; transition:transform .15s; margin-right:2px; }
+  .strat-section.collapsed .strat-head .chev { transform:rotate(-90deg); }
+  .strat-section.collapsed .strat-body { display:none; }
   .strat-head h2 { margin:6px 0 4px; font-size:17px; }
   .strat-head p { margin:0; color:var(--muted); font-size:13px; max-width:780px; }
   .pills { display:flex; gap:8px; flex-wrap:wrap; }
@@ -376,13 +381,25 @@ function buildSections() {
     const head = el("div", "strat-head"); head.style.setProperty("--c", cssVar({ bbrsi: "--accent", st2: "--s2", st3: "--s3" }[s.key]));
     const left = el("div");
     const blurb = el("p", "", cfg ? s.blurb(cfg, tfBy[s.key]) : ""); blurb.id = "blurb-" + s.key;
-    left.append(el("span", "strat " + s.key, s.tag), el("h2", "", s.title), blurb);
+    left.append(el("span", "chev", "▾"), document.createTextNode(" "), el("span", "strat " + s.key, s.tag), el("h2", "", s.title), blurb);
     const pills = el("div", "pills"); pills.id = "pills-" + s.key;
     head.append(left, pills);
     const tabs = el("div", "seg tfs"); tabs.id = "tabs-" + s.key;
     const list = el("div", "list"); list.id = "list-" + s.key;
     const empty = el("div", "empty", "No suggestions yet. They appear here when this strategy fires."); empty.id = "empty-" + s.key; empty.hidden = true;
-    sec.append(head, tabs, list, empty);
+    // click the strategy heading to fold or unfold it; the choice is remembered
+    const body = el("div", "strat-body"); body.append(tabs, list, empty);
+    const setCollapsed = c => {
+      sec.classList.toggle("collapsed", c); head.setAttribute("aria-expanded", String(!c));
+      const all = JSON.parse(localStorage.getItem("collapsedStrategies") || "{}"); all[s.key] = c;
+      localStorage.setItem("collapsedStrategies", JSON.stringify(all));
+    };
+    head.tabIndex = 0; head.setAttribute("role", "button");
+    head.addEventListener("click", () => { setCollapsed(!sec.classList.contains("collapsed")); if (!sec.classList.contains("collapsed")) drawOpen(); });
+    head.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); head.click(); } });
+    const was = JSON.parse(localStorage.getItem("collapsedStrategies") || "{}")[s.key] === true;
+    sec.classList.toggle("collapsed", was); head.setAttribute("aria-expanded", String(!was));
+    sec.append(head, body);
     root.appendChild(sec);
   }
 }
