@@ -98,7 +98,7 @@
     <option value="won">Exited, in profit</option>
     <option value="lost">Exited, at a loss</option>
   </select>
-  <label><input type="checkbox" id="f-today"> Today only</label>
+  <select id="f-date"><option value="">Today</option><option value="all">All dates</option></select>
 </div>
 <div class="note">Click a suggestion to open its details and a chart. Option ₹ levels are estimates (assumed delta, no theta), not guarantees. Suggestions only.</div>
 
@@ -446,13 +446,15 @@ function renderRow(r) {
 }
 
 function render() {
-  const side = $("f-side").value, und = $("f-und").value, onlyToday = $("f-today").checked, today = todayStr();
+  const side = $("f-side").value, und = $("f-und").value, today = todayStr();
+  const day = $("f-date").value || today;   // the chosen date; "all" shows every day; the default is today
   const status = $("f-status").value;
   // a row passes the status filter by how its trade ended; an exited trade counts as "today" if it was entered OR exited today
   const net = r => { const o = result(r); return o ? (o.net != null ? o.net : o.prem != null ? o.prem : o.pts) : null; };
   const byStatus = r => !status || (status === "open" ? !isExit(r) && !r.exit : status === "exited" ? !!r.exit :
     status === "won" ? !!r.exit && net(r) > 0 : !!r.exit && net(r) < 0);
-  const isToday = r => r.candle_time.startsWith(today) || (r.exit && r.exit.candle_time && r.exit.candle_time.startsWith(today));
+  // a trade belongs to a date if it was entered or exited that day
+  const isToday = r => day === "all" || r.candle_time.startsWith(day) || (r.exit && r.exit.candle_time && r.exit.candle_time.startsWith(day));
   shownById = {};
   for (const s of STRATS) {
     const list = $("list-" + s.key);
@@ -461,13 +463,14 @@ function render() {
     const raw = data.filter(r => strategyOf(r) === lane);
     const tabs = $("tabs-" + s.key); tabs.replaceChildren();
     for (const tf of (cfg && cfg.timeframes) || [5, 1]) {
-      const n = data.filter(r => strategyOf(r) === laneKey(s.key, tf) && !isExit(r)).length;
+      const n = data.filter(r => strategyOf(r) === laneKey(s.key, tf) && !isExit(r) && (day === "all" || r.candle_time.startsWith(day))).length;
       const b = el("button", tf === m ? "on" : "", tf + "-min candles · " + n);
       b.onclick = () => { tfBy[s.key] = tf; location.hash = Object.entries(tfBy).map(([k, v]) => k + v).join(","); render(); };
       tabs.appendChild(b);
     }
     $("blurb-" + s.key).textContent = cfg ? s.blurb(cfg, m) : "";
-    const mine = isDualKey(s.key) ? pairTrades(raw) : raw.map(asTrade);
+    // only the chosen date's (today unless changed)
+    const mine = (isDualKey(s.key) ? pairTrades(raw) : raw.map(asTrade)).filter(isToday);
     const entries = mine.filter(r => !isExit(r));
     const pills = $("pills-" + s.key); pills.replaceChildren();
     if (isDualKey(s.key)) {
@@ -480,7 +483,7 @@ function render() {
         pill("BUY CE", mine.filter(r => r.side === "BUY_CE").length, cssVar("--ce")),
         pill("BUY PE", mine.filter(r => r.side === "BUY_PE").length, cssVar("--pe")));
     }
-    const shown = mine.filter(r => (!side || r.side === side) && (!und || r.underlying === und) && (!onlyToday || isToday(r)) && byStatus(r));
+    const shown = mine.filter(r => (!side || r.side === side) && (!und || r.underlying === und) && byStatus(r));
     shown.forEach(r => { shownById[String(r.id)] = r; });
     list.replaceChildren(...shown.map(renderRow));
     $("empty-" + s.key).hidden = shown.length > 0;
@@ -493,6 +496,13 @@ async function load() {
     const res = await fetch("/api/signals", { cache: "no-store" });
     data = await res.json();
     if (!seeded) { seeded = true; if (location.hash === "#open") data.forEach(r => open.add(r.id)); }   // /#open expands everything
+    // the date list: today, then every day that has a suggestion
+    const ds = $("f-date"), days = [...new Set([todayStr(), ...data.map(r => r.candle_time.slice(0, 10))])].sort().reverse();
+    if (ds.dataset.have !== days.join("|")) {
+      const keep = ds.value;
+      ds.replaceChildren(new Option("Today", ""), new Option("All dates", "all"), ...days.filter(d => d !== todayStr()).map(d => new Option(d, d)));
+      ds.value = keep; ds.dataset.have = days.join("|");
+    }
     const sel = $("f-und"), have = new Set([...sel.options].map(o => o.value));
     for (const u of [...new Set(data.map(r => r.underlying))].sort()) {
       if (!have.has(u)) { const o = document.createElement("option"); o.value = u; o.textContent = u; sel.appendChild(o); }
@@ -509,7 +519,7 @@ async function load() {
 
 window.addEventListener("resize", drawOpen);
 window.addEventListener("themechange", () => { buildSections(); render(); });
-for (const id of ["f-und", "f-side", "f-status", "f-today"]) $(id).addEventListener("change", render);
+for (const id of ["f-und", "f-side", "f-status", "f-date"]) $(id).addEventListener("change", render);
 
 (async function init() {
   try { cfg = await (await fetch("/api/config", { cache: "no-store" })).json(); } catch (e) { cfg = null; }

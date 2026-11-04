@@ -181,7 +181,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, body, "application/json")
         elif path == "/api/paper":
             key = parse_qs(url.query).get("strategy", ["bbrsi"])[0]
-            self._json(paper_payload(load_config(), self.db_path, key if key in LANES else "bbrsi"))
+            day = parse_qs(url.query).get("date", [""])[0]
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):   # only a plain date ever reaches the filter
+                day = None
+            cfg = load_config()
+            und = parse_qs(url.query).get("underlying", [""])[0].upper()
+            side = parse_qs(url.query).get("side", [""])[0]
+            self._json(paper_payload(cfg, self.db_path, key if key in LANES else "bbrsi", day,
+                                     und if und in cfg.underlyings else None, side if side in ("BUY_CE", "BUY_PE") else None))
         elif path == "/api/signals":
             rows = list_signals(SIGNAL_LIMIT, db_path=self.db_path)
             # each alert carries the paper trade it opened (how it ended: target, stop, signal, end of day), so the page can show

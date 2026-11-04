@@ -145,3 +145,15 @@ def test_notification_filter_by_lane(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_entries_can_be_switched_off_from_a_time_and_exits_are_not_affected(tmp_path):
+    from optalerts import settings
+    path = tmp_path / "e.json"
+    at = lambda h, m=0: datetime(2026, 11, 3, h, m)
+    assert settings.entries_blocked(at(23), path) is False                      # nothing saved: no block
+    settings.set_entries_blocked_from(at(22), path)
+    assert settings.entries_blocked(at(21, 59), path) is False
+    assert settings.entries_blocked(at(22), path) is True and settings.entries_blocked(at(23, 10), path) is True
+    settings.set_entries_blocked_from(None, path)
+    assert settings.entries_blocked(at(23), path) is False                      # lifted

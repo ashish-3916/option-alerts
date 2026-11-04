@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 from kiteconnect import KiteTicker
 
-from . import store
+from . import settings, store
 from .auth import get_kite
 from .candles import Candle, CandleBuilder, bucket_start
 from .config import (BASE_TIMEFRAME, DUAL_STRATEGIES, INDICES, STRATEGIES, TIMEFRAMES, Config, Index, dual_enabled, dual_params, entry_allowed,
@@ -267,9 +267,10 @@ def main() -> None:
             run.position = FLAT  # yesterday's position was intraday: paper trading squared it off at the close
         action, new_pos = step(run.position, run.state, now_state.state)
         old_pos = run.position
-        if action and "ENTER" in action and not entry_allowed(
-                st.index, candle.start + timedelta(minutes=lane.minutes), cfg.no_trade_minutes):
-            print(f"[{candle.start:%H:%M}] {name}{lane.tag} {label} entry skipped, within {cfg.no_trade_minutes} min of the open/close", flush=True)
+        fires_at = candle.start + timedelta(minutes=lane.minutes)
+        if action and "ENTER" in action and (not entry_allowed(st.index, fires_at, cfg.no_trade_minutes) or settings.entries_blocked(fires_at)):
+            why = "new entries are switched off" if settings.entries_blocked(fires_at) else f"within {cfg.no_trade_minutes} min of the open/close"
+            print(f"[{candle.start:%H:%M}] {name}{lane.tag} {label} entry skipped, {why}", flush=True)
             action, new_pos = ("EXIT" if action.startswith("EXIT") else None), FLAT
         run.state = now_state.state
         if action is None:
@@ -357,6 +358,9 @@ def main() -> None:
         fires = sig.time + timedelta(minutes=lane.minutes + (lcfg.confirm_minutes if sig.confirmed else 0))
         if not entry_allowed(st.index, fires, cfg.no_trade_minutes):
             print(f"[{sig.time:%H:%M}] {name}{lane.tag} {sig.side} skipped, within {cfg.no_trade_minutes} min of the open/close", flush=True)
+            return
+        if settings.entries_blocked(fires):
+            print(f"[{sig.time:%H:%M}] {name}{lane.tag} {sig.side} skipped, new entries are switched off", flush=True)
             return
         if store.signal_exists(skey, name, sig.time, sig.side, "ENTER"):
             print(f"[{sig.time:%H:%M}] {name}{lane.tag} {sig.side} already alerted for this candle, not repeating", flush=True)

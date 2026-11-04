@@ -44,6 +44,9 @@
   tr.cur td { background:var(--code-bg); }
   .empty { padding:24px; text-align:center; color:var(--muted); }
   details summary { cursor:pointer; color:var(--muted); }
+  .datebar { margin-left:12px; display:inline-flex; gap:6px; align-items:center; }
+  .datebar select, .datebar button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; font:inherit; font-size:13px; cursor:pointer; }
+  .datebar button:hover { border-color:var(--accent); }
   th[data-k] { cursor: pointer; user-select: none; }
   th[data-k]::after { content: attr(data-arrow); }
   th[data-k].sorted { color: var(--text); }
@@ -62,7 +65,7 @@
 
   <div id="content" hidden>
     <div class="panel">
-      <h2>Strategies side by side <span class="muted">(each trades its own separate simulated account)</span></h2>
+      <h2>Strategies side by side <span class="muted">(each trades its own separate simulated account; the filters below narrow Realized, Return, Open and the trade statistics, while Account value stays the whole account)</span></h2>
       <div class="tablewrap"><table>
         <thead><tr><th>Strategy</th><th class="num">Account value</th><th class="num">Return</th><th class="num">Realized (₹)</th><th class="num">Open P&amp;L (₹)</th>
           <th class="num">Open</th><th class="num">Closed trades</th><th class="num">Win rate</th><th class="num">Profit factor</th><th class="num">Max drawdown</th></tr></thead>
@@ -76,7 +79,9 @@
         <tbody id="byindex"></tbody>
       </table></div>
     </div>
-    <div class="switch"><div class="seg" id="seg"></div><div class="seg" id="seg-min"></div><span class="muted">Everything below is for the selected strategy and candle size. Each combination has its own account.</span></div>
+    <div class="switch"><div class="seg" id="seg"></div><div class="seg" id="seg-min"></div>
+      <span class="datebar"><label>Date <select id="f-date"></select></label><select id="f-und"><option value="">All indices</option></select>
+        <select id="f-side"><option value="">CE and PE</option><option value="BUY_CE">CE only</option><option value="BUY_PE">PE only</option></select><button type="button" id="f-date-today">Today</button><button type="button" id="f-date-all">All dates</button></span><span class="muted">Everything below is for the selected strategy and candle size. Each combination has its own account.</span></div>
     <p class="intro" id="intro"></p>
     <div class="cards" id="cards"></div>
 
@@ -129,6 +134,7 @@
 </main>
 
 <script>
+let dateFilter = "";   // YYYY-MM-DD, or empty for every day
 const closedSort = { key: "closed_at", dir: -1 };   // newest closed first until a heading is clicked
 const $ = id => document.getElementById(id);
 let data = null;
@@ -170,7 +176,7 @@ function render() {
       "disagree (or turn the other way), or " + s.squareoff_minutes + " minutes before the close, whichever comes first. No fixed stop or target."
     : "A simulated account that takes every alert automatically: it buys the suggested option when the alert fires and " +
       "sells at the stop, the target, or " + s.squareoff_minutes + " minutes before the close, whichever comes first.");
-  renderCompare(); renderByIndex();
+  renderCompare(); renderByIndex(); renderDates();
 
   const cards = $("cards"); cards.replaceChildren();
   cards.append(
@@ -204,7 +210,7 @@ function render() {
   // closed trades (sortable: click a heading; the choice survives the page's refreshes)
   const cb = $("closed"); cb.replaceChildren();
   $("closed-empty").hidden = data.closed.length > 0;
-  $("closed-note").textContent = data.closed.length ? "(" + data.closed.length + "; click a column heading to sort; P&L is after slippage and charges)" : "";
+  $("closed-note").textContent = data.closed.length ? "(" + data.closed.length + (data.date ? " closed on " + data.date : "") + "; click a column heading to sort; P&L is after slippage and charges)" : "";
   const held = t => new Date(t.closed_at) - new Date(t.opened_at);
   const closedRows = data.closed.slice().sort((a, b) => {
     const k = closedSort.key, va = k === "held" ? held(a) : a[k], vb = k === "held" ? held(b) : b[k];
@@ -315,6 +321,19 @@ function renderByIndex() {
   }
 }
 
+const todayISO = () => new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
+function renderDates() {
+  const sel = $("f-date"), days = [...new Set([todayISO(), ...(data.dates || []), ...(dateFilter ? [dateFilter] : [])])].sort().reverse();
+  const want = ["", ...days].join("|");
+  if (sel.dataset.have !== want) {           // rebuilt only when the list changes, so an open dropdown is not disturbed
+    sel.replaceChildren(new Option("All dates", ""), ...days.map(d => new Option(d === todayISO() ? d + " (today)" : d, d)));
+    sel.dataset.have = want;
+  }
+  sel.value = dateFilter;
+  const us = $("f-und");
+  if (us.options.length === 1 && data.indices) for (const n of data.indices) us.appendChild(new Option(n, n));
+}
+
 function renderCompare() {
   const tb = $("compare"); tb.replaceChildren();
   for (const c of data.compare) {
@@ -344,7 +363,7 @@ function renderCompare() {
 
 async function load() {
   try {
-    const res = await fetch("/api/paper?strategy=" + encodeURIComponent(lane()), { cache: "no-store" });
+    const res = await fetch("/api/paper?strategy=" + encodeURIComponent(lane()) + (dateFilter ? "&date=" + dateFilter : "") + ($("f-und").value ? "&underlying=" + $("f-und").value : "") + ($("f-side").value ? "&side=" + $("f-side").value : ""), { cache: "no-store" });
     data = await res.json();
     $("updated").textContent = "updated " + new Date().toLocaleTimeString();
     render();
@@ -357,6 +376,12 @@ window.addEventListener("resize", drawEquity);
 window.addEventListener("themechange", drawEquity);
 load();
 setInterval(load, 3000);
+const setDate = d => { dateFilter = d; load(); };
+$("f-date").addEventListener("change", e => setDate(e.target.value));
+$("f-date-today").addEventListener("click", () => setDate(todayISO()));
+$("f-date-all").addEventListener("click", () => setDate(""));
+$("f-und").addEventListener("change", load);
+$("f-side").addEventListener("change", load);
 document.querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click", () => {
   const k = th.dataset.k;
   closedSort.dir = closedSort.key === k ? -closedSort.dir : (["opened_at", "closed_at", "qty", "entry_premium", "exit_premium", "held", "pnl_gross", "charges", "pnl_net"].includes(k) ? -1 : 1);

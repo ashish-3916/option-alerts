@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -42,6 +43,26 @@ def set_notify_lanes(lanes, path: Optional[Path] = None) -> None:
         raise KeyError(unknown[0])
     data = _read(path or SETTINGS_FILE)
     data["notify_lanes"] = [k for k in LANES if k in set(lanes)]   # stored in the app's own order, no duplicates
+    _write(path or SETTINGS_FILE, data)
+
+
+def entries_blocked(at, path: Optional[Path] = None) -> bool:
+    """True once `at` (the moment a new entry would be made) is at or after the saved `entries_blocked_from` time. Exits are never
+    blocked: positions already open settle by their normal rules. No saved time means no block."""
+    raw = get("entries_blocked_from", None, path)
+    try:
+        return raw is not None and at >= datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return False
+
+
+def set_entries_blocked_from(when: Optional[datetime], path: Optional[Path] = None) -> None:
+    """Stop all new entries from `when` on (None lifts it). Written by hand or script; the dashboard does not change it."""
+    data = _read(path or SETTINGS_FILE)
+    if when is None:
+        data.pop("entries_blocked_from", None)
+    else:
+        data["entries_blocked_from"] = when.isoformat(timespec="minutes")
     _write(path or SETTINGS_FILE, data)
 
 

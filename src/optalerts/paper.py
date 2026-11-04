@@ -114,14 +114,21 @@ def _for(trades: List[dict], strategy: str) -> List[dict]:
     return [t for t in trades if (t.get("strategy") or "bbrsi") == strategy]
 
 
-def paper_payload(cfg: Config, db_path=store.DEFAULT_DB, strategy: str = "bbrsi") -> dict:
-    """Everything the Paper trading page shows for one strategy, plus a side-by-side of all of them. Read-only."""
+def paper_payload(cfg: Config, db_path=store.DEFAULT_DB, strategy: str = "bbrsi", date: Optional[str] = None,
+                  underlying: Optional[str] = None, side: Optional[str] = None) -> dict:
+    """Everything the Paper trading page shows for one strategy, plus a side-by-side of all of them. Read-only.
+    `date` (YYYY-MM-DD) narrows the closed trades, their statistics, the skipped alerts and the by-index table to that day (a trade
+    belongs to the day it closed; a skipped alert to the day it was raised). `underlying` and `side` (BUY_CE / BUY_PE) narrow the same
+    things, plus the open positions and the side-by-side figures. Account balances are always the whole account."""
     everything = store.list_paper_trades(db_path)
     trades = _for(everything, strategy)
-    closed = sorted((t for t in trades if t["status"] == "CLOSED"), key=lambda t: t["closed_at"], reverse=True)
+    on_day = (lambda t, k: date is None or (t.get(k) or "").startswith(date))
+    keep = lambda t: (underlying is None or t["underlying"] == underlying) and (side is None or t["side"] == side)
+    filtered = date is not None or underlying is not None or side is not None
+    closed = sorted((t for t in trades if t["status"] == "CLOSED" and on_day(t, "closed_at") and keep(t)), key=lambda t: t["closed_at"], reverse=True)
     open_ = []
     for t in trades:
-        if t["status"] != "OPEN":
+        if t["status"] != "OPEN" or not keep(t):
             continue
         held = _held_price(t)
         spot = t["last_spot"] if t["last_spot"] is not None else t["entry_spot"]
@@ -138,18 +145,27 @@ def paper_payload(cfg: Config, db_path=store.DEFAULT_DB, strategy: str = "bbrsi"
     for key, label in LANE_LABELS.items():
         mine = _for(everything, key)
         acct = account_summary(mine, cfg.paper_capital)
-        st = closed_stats([t for t in mine if t["status"] == "CLOSED"])["summary"]
-        compare.append({"key": key, "label": label, "equity": acct["equity"], "return_pct": acct["return_pct"],
-                        "realized": acct["realized"], "unrealized": acct["unrealized"], "open": acct["open"],
+        sel = [t for t in mine if t["status"] == "CLOSED" and on_day(t, "closed_at") and keep(t)]
+        st = closed_stats(sel)["summary"]
+        row = {"realized": acct["realized"], "return_pct": acct["return_pct"], "unrealized": acct["unrealized"], "open": acct["open"]}
+        if filtered:   # the filtered slice of this lane: its realized P&L, the return that slice made on the capital, and what is open in it
+            row["realized"] = round(sum(t["pnl_net"] or 0.0 for t in sel), 2)
+            row["return_pct"] = round(row["realized"] / cfg.paper_capital * 100, 2) if cfg.paper_capital else 0.0
+            opn = [t for t in mine if t["status"] == "OPEN" and keep(t)]
+            row["open"] = len(opn)
+            row["unrealized"] = round(sum((_held_price(t) - t["entry_premium"]) * t["qty"] for t in opn), 2)
+        compare.append({"key": key, "label": label, "equity": acct["equity"], "return_pct": row["return_pct"],
+                        "realized": row["realized"], "unrealized": row["unrealized"], "open": row["open"],
                         "trades": st["trades"], "win_rate": st["win_rate"], "profit_factor": st["profit_factor"],
                         "max_drawdown": st["max_drawdown"]})
     # cumulative net profit / loss of closed trades, per index and per strategy + candle size (each lane has its own account)
-    names = sorted({t["underlying"] for t in everything}, key=lambda n: list(INDICES).index(n) if n in INDICES else 99)
+    names = sorted({t["underlying"] for t in everything if underlying is None or t["underlying"] == underlying}, key=lambda n: list(INDICES).index(n) if n in INDICES else 99)
     by_index = {"lanes": [{"key": k, "label": v} for k, v in LANE_LABELS.items()], "rows": []}
     for n in names:
         cells = {}
         for key in LANE_LABELS:
-            done = [t for t in _for(everything, key) if t["underlying"] == n and t["status"] == "CLOSED"]
+            done = [t for t in _for(everything, key) if t["underlying"] == n and t["status"] == "CLOSED" and on_day(t, "closed_at")
+                    and (side is None or t["side"] == side)]
             cells[key] = {"net": round(sum(t["pnl_net"] or 0 for t in done), 2), "trades": len(done),
                           "wins": sum(1 for t in done if (t["pnl_net"] or 0) > 0)}
         by_index["rows"].append({"index": n, "cells": cells})
@@ -168,7 +184,9 @@ def paper_payload(cfg: Config, db_path=store.DEFAULT_DB, strategy: str = "bbrsi"
         "compare": compare,
         "open": open_,
         "closed": closed[:300],
-        "rejected": [t for t in trades if t["status"] == "REJECTED"][:50],
+        "rejected": [t for t in trades if t["status"] == "REJECTED" and on_day(t, "opened_at") and keep(t)][:50],
+        "date": date, "underlying": underlying, "side": side, "filtered": filtered, "indices": list(cfg.underlyings),
+        "dates": sorted({t["closed_at"][:10] for t in everything if t["status"] == "CLOSED" and t.get("closed_at")}, reverse=True),
     }
 
 

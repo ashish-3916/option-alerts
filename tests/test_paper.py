@@ -366,3 +366,36 @@ def test_payload_compares_the_strategies_side_by_side(env):
     assert p1["open"][0]["to_stop"] == 100.0
     t.open_from_signal(3, signal(), NO_LEVELS, NIFTY, OPT, 100.0, "st2")
     assert paper.paper_payload(cfg(), db, "st2")["open"][0]["to_stop"] is None                # no levels, no distance
+
+
+def test_paper_payload_can_be_narrowed_to_one_day(tmp_path):
+    db = tmp_path / "d.db"
+    base = dict(strategy="st2", underlying="NIFTY", side="BUY_CE", entry_spot=1.0, lots=1, qty=65, multiplier=65, entry_premium=100.0,
+                exit_premium=110.0, pnl_gross=650.0, pnl_net=600.0, charges=50.0, status="CLOSED", tradingsymbol="X", expiry="2026-11-10",
+                strike=1, exchange="NFO", exit_reason="SIGNAL")
+    store.add_paper_trade(db, opened_at="2026-11-03T10:00:00", closed_at="2026-11-03T11:00:00", **base)
+    store.add_paper_trade(db, opened_at="2026-11-04T10:00:00", closed_at="2026-11-04T11:00:00", **dict(base, pnl_net=-200.0))
+    allp = paper.paper_payload(cfg(), db, "st2")
+    assert len(allp["closed"]) == 2 and allp["dates"] == ["2026-11-04", "2026-11-03"] and allp["date"] is None
+    day = paper.paper_payload(cfg(), db, "st2", "2026-11-03")
+    assert [t["pnl_net"] for t in day["closed"]] == [600.0] and day["stats"]["summary"]["trades"] == 1
+    assert day["by_index"]["rows"][0]["cells"]["st2"]["net"] == 600.0
+    assert paper.paper_payload(cfg(), db, "st2", "2026-11-05")["closed"] == []
+
+
+def test_paper_payload_filters_by_index_side_and_feeds_the_side_by_side(tmp_path):
+    db = tmp_path / "f.db"
+    base = dict(strategy="st2", underlying="NIFTY", side="BUY_CE", entry_spot=1.0, lots=1, qty=65, multiplier=65, entry_premium=100.0,
+                exit_premium=110.0, pnl_gross=650.0, pnl_net=600.0, charges=50.0, status="CLOSED", tradingsymbol="X", expiry="2026-11-10",
+                strike=1, exchange="NFO", exit_reason="SIGNAL", opened_at="2026-11-04T10:00:00", closed_at="2026-11-04T11:00:00")
+    store.add_paper_trade(db, **base)
+    store.add_paper_trade(db, **dict(base, underlying="GOLD", side="BUY_PE", pnl_net=-300.0))
+    p = paper.paper_payload(cfg(), db, "st2", None, "GOLD", None)
+    assert [t["underlying"] for t in p["closed"]] == ["GOLD"] and p["filtered"] is True
+    assert [r["index"] for r in p["by_index"]["rows"]] == ["GOLD"]
+    row = next(c for c in p["compare"] if c["key"] == "st2")
+    assert row["realized"] == -300.0 and row["trades"] == 1
+    ce = paper.paper_payload(cfg(), db, "st2", None, None, "BUY_CE")
+    assert [t["underlying"] for t in ce["closed"]] == ["NIFTY"]
+    whole = paper.paper_payload(cfg(), db, "st2")
+    assert whole["filtered"] is False and next(c for c in whole["compare"] if c["key"] == "st2")["realized"] == 300.0
