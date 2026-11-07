@@ -6,7 +6,7 @@ Option **suggestions** for Indian markets on top of Zerodha Kite Connect, with a
 
 It watches **NIFTY, BANKNIFTY, SENSEX** (NSE/BSE) and **GOLD, SILVER, CRUDEOIL** (MCX), turns live ticks into candles, runs three strategies on every closed candle, and suggests the matching at-the-money option.
 
-Each strategy runs on **5-minute and 1-minute candles at the same time**. Every combination (a "lane") has its own suggestions and its own paper account, shown as tabs on the Suggestions and Paper trading pages. Lanes are keyed `bbrsi`, `st2` (5-minute) and `bbrsi@1`, `st2@1` (1-minute); the indicator settings are the same on both sizes, so on 1-minute candles they cover a shorter stretch of time.
+Each strategy runs on **5-minute candles**, with its own suggestions and its own paper account. (1-minute lanes were removed after poor results; adding `1` back to `TIMEFRAMES` in `config.py`, as `(5, 1)`, brings them back with their settings.)
 
 ## What you get
 
@@ -76,7 +76,7 @@ cd ~/Desktop/option-alerts
 . .venv/bin/activate
 ```
 
-**Start the engine** (alerts, paper trades, 5-min and 1-min candles). Use `-u` so its messages appear in the log straight away:
+**Start the engine** (alerts, paper trades, 5-min candles). Use `-u` so its messages appear in the log straight away:
 
 ```bash
 nohup python -u -m optalerts.main > /tmp/engine.log 2>&1 &     # in the background

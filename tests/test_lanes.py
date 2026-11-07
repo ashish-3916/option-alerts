@@ -11,11 +11,13 @@ from tests.test_core import cfg
 def test_lane_keys_keep_the_five_minute_lane_on_the_plain_strategy_key():
     assert lane_key("st2", 5) == "st2" and lane_key("st2", 1) == "st2@1"
     assert split_lane("st2") == ("st2", 5) and split_lane("bbrsi@1") == ("bbrsi", 1)
-    assert list(LANES) == ["bbrsi", "st2", "st3", "bbrsi@1", "st2@1", "st3@1"]
-    assert LANE_LABELS["st2@1"] == "Dual Supertrend · 1-min"
+    # 1-minute candles were removed, so only the three 5-minute lanes exist (the "@1" keys still parse, for old records)
+    assert list(LANES) == ["bbrsi", "st2", "st3"]
+    assert LANE_LABELS["st2"] == "Dual Supertrend · 5-min"
 
 
-def test_candles_of_each_size_are_stored_apart(tmp_path):
+def test_candles_of_each_size_are_stored_apart(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "TIMEFRAMES", (5, 1))   # the 1-minute table is dormant but kept; this is how it comes back
     db, t = tmp_path / "c.db", datetime(2026, 11, 3, 10, 0)
     store.upsert_candles("NIFTY", [dict(start=t, open=1, high=2, low=0.5, close=1.5, closed=True)], db)
     store.upsert_candles("NIFTY", [dict(start=t, open=7, high=8, low=6, close=7.5, closed=True)], db, minutes=1)

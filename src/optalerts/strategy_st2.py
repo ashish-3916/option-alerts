@@ -75,7 +75,7 @@ def step(position: int, prev_state: int, state: int):
     return action, position
 
 
-def dual_events(states: List[int], first: int, allow_entry: Callable[[int], bool]) -> Tuple[List[Tuple[int, str, int, int]], int]:
+def dual_events(states: List[int], first: int, allow_entry: Callable[[int], bool], end: Optional[int] = None) -> Tuple[List[Tuple[int, str, int, int]], int]:
     """Replay the rules over the candles `first`.. of one session (a position never carries over a day, so it starts flat; the
     candle before `first` only supplies the previous state). `allow_entry(i)` says whether a new position may open on candle i.
     Returns ([(candle index, action, old position, new position)], position still open after the last candle). This is the same
@@ -83,7 +83,7 @@ def dual_events(states: List[int], first: int, allow_entry: Callable[[int], bool
     events: List[Tuple[int, str, int, int]] = []
     position = FLAT
     prev = states[first - 1] if first > 0 else FLAT
-    for i in range(first, len(states)):
+    for i in range(first, len(states) if end is None else end):   # `end`: one past the session's last candle (several days can be replayed)
         action, new_pos = step(position, prev, states[i])
         if action and "ENTER" in action and not allow_entry(i):
             action, new_pos = ("EXIT" if action.startswith("EXIT") else None), FLAT

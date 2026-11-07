@@ -100,8 +100,8 @@ def test_notification_filter_by_lane(tmp_path, monkeypatch):
     path = tmp_path / "f.json"
     monkeypatch.setattr(settings, "SETTINGS_FILE", path)
     assert settings.notify_lanes() == list(LANES)                      # no filter saved: every lane notifies
-    settings.set_notify_lanes(["st2@1", "bbrsi", "bbrsi"])
-    assert settings.notify_lanes() == ["bbrsi", "st2@1"]               # app order, no duplicates
+    settings.set_notify_lanes(["st3", "bbrsi", "bbrsi"])
+    assert settings.notify_lanes() == ["bbrsi", "st3"]               # app order, no duplicates
     try:
         settings.set_notify_lanes(["nonsense"])
         raise AssertionError("expected KeyError")
@@ -117,7 +117,7 @@ def test_notification_filter_by_lane(tmp_path, monkeypatch):
     settings.set_notify_lanes(["st2"])
     n.send("x", title="st2 yes", lane="st2")
     n.send("x", title="st3 no", lane="st3")
-    n.send("x", title="st2 1-min no", lane="st2@1")
+    n.send("x", title="old 1-min lane no", lane="st2@1")   # a lane that no longer exists is never pushed
     n.send("x", title="no lane", lane=None)                            # not tied to a strategy: never filtered
     assert shown == ["st2 yes", "no lane"]
 
@@ -133,15 +133,15 @@ def test_notification_filter_by_lane(tmp_path, monkeypatch):
         return json.loads(urlopen(Request(f"http://127.0.0.1:{port}/api/settings", data=json.dumps(body).encode(), method="POST",
                                           headers={"Content-Type": "application/json"})).read())
     try:
-        d = post({"notify_lanes": ["st3", "bbrsi@1"]})
-        assert d["notify_lanes"] == ["st3", "bbrsi@1"] and len(d["lanes"]) == 6
-        assert json.loads(urlopen(f"http://127.0.0.1:{port}/api/settings").read())["notify_lanes"] == ["st3", "bbrsi@1"]
+        d = post({"notify_lanes": ["st3", "bbrsi"]})
+        assert d["notify_lanes"] == ["bbrsi", "st3"] and len(d["lanes"]) == 3
+        assert json.loads(urlopen(f"http://127.0.0.1:{port}/api/settings").read())["notify_lanes"] == ["bbrsi", "st3"]
         try:
             post({"notify_lanes": ["nope"]})
             raise AssertionError("expected 400")
         except HTTPError as e:
             assert e.code == 400
-        assert settings.notify_lanes() == ["st3", "bbrsi@1"]
+        assert settings.notify_lanes() == ["bbrsi", "st3"]
     finally:
         server.shutdown()
         server.server_close()

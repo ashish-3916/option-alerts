@@ -462,7 +462,9 @@ function render() {
     const m = tfBy[s.key], lane = laneKey(s.key, m);
     const raw = data.filter(r => strategyOf(r) === lane);
     const tabs = $("tabs-" + s.key); tabs.replaceChildren();
-    for (const tf of (cfg && cfg.timeframes) || [5, 1]) {
+    const sizes = (cfg && cfg.timeframes) || [5];
+    tabs.hidden = sizes.length < 2;   // one candle size left: no tabs
+    for (const tf of sizes) {
       const n = data.filter(r => strategyOf(r) === laneKey(s.key, tf) && !isExit(r) && (day === "all" || r.candle_time.startsWith(day))).length;
       const b = el("button", tf === m ? "on" : "", tf + "-min candles · " + n);
       b.onclick = () => { tfBy[s.key] = tf; location.hash = Object.entries(tfBy).map(([k, v]) => k + v).join(","); render(); };

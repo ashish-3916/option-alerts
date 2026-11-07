@@ -51,3 +51,21 @@ def test_caught_up_paper_trade_uses_the_historical_price_and_time(tmp_path):
     done = [x for x in store.list_paper_trades(db) if x["status"] == "CLOSED"][0]
     assert done["closed_at"].startswith("2026-11-03T19:55") and done["exit_premium"] <= 850.0
     assert done["note"] == "caught up exit" and done["exit_reason"] == "SIGNAL"
+
+
+def test_events_can_be_limited_to_one_session_of_several():
+    # two days back to back: day 1 candles 0-4, day 2 candles 5-9; each session starts flat and ends where its last candle leaves it
+    states = [0, 1, 1, 1, 1,   1, 1, 0, -1, -1]
+    ev1, final1 = dual_events(states, 0, lambda i: True, 5)
+    assert [(i, a) for i, a, *_ in ev1] == [(1, "ENTER")] and final1 == 1      # still open at the end of day 1 -> its end-of-day square-off
+    ev2, final2 = dual_events(states, 5, lambda i: True, 10)
+    # day 2 opens in the trend day 1 ended in (no entry mid-trend), it breaks at candle 7, then both turn red at candle 8: an entry
+    assert [(i, a) for i, a, *_ in ev2] == [(8, "ENTER")] and final2 == -1
+
+
+def test_replay_from_accepts_a_time_today_a_date_and_time_or_a_date():
+    from optalerts.main import parse_replay_from
+    assert parse_replay_from("2026-11-06 08:00") == datetime(2026, 11, 6, 8, 0)
+    assert parse_replay_from("2026-11-06") == datetime(2026, 11, 6, 0, 0)
+    t = parse_replay_from("09:30")
+    assert (t.hour, t.minute, t.second) == (9, 30, 0) and t.date() == datetime.now().date()

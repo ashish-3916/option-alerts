@@ -354,7 +354,9 @@ function renderCompare() {
     seg.appendChild(b);
   }
   const segMin = $("seg-min"); segMin.replaceChildren();
-  for (const m of [5, 1]) {
+  const sizes = [...new Set(data.strategies.map(x => x.minutes))];
+  segMin.hidden = sizes.length < 2;   // one candle size left: nothing to switch
+  for (const m of sizes) {
     const b = el("button", m === minutes ? "on" : "", m + "-min candles");
     b.onclick = () => { minutes = m; setHash(); load(); };
     segMin.appendChild(b);

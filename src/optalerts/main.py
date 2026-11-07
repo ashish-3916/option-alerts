@@ -74,19 +74,29 @@ class UnderlyingState:
     lanes: List[Lane]
 
 
+def parse_replay_from(text: str) -> datetime:
+    """'08:00' (today at that time), '2026-11-06 08:00', or '2026-11-06' (from midnight)."""
+    text = text.strip()
+    if " " in text:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M")
+    if "-" in text:
+        return datetime.strptime(text, "%Y-%m-%d")
+    h, m = (int(x) for x in text.split(":"))
+    return datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+
+
 def lane_interval(minutes: int) -> str:
     return f"{minutes}minute" if minutes > 1 else "minute"
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Live engine (suggestions and paper trades only).")
-    ap.add_argument("--replay-from", metavar="HH:MM", help="on start-up, also record every Strategy 2/3 trade of today from this time "
-                    "(e.g. 08:00), as caught-up trades at their historical prices; used after clearing the trades")
+    ap.add_argument("--replay-from", metavar="[YYYY-MM-DD] HH:MM", help="on start-up, also record every trade from this time up to now "
+                    "(e.g. 08:00 for today, or '2026-11-06 08:00'), day by day, as caught-up trades at their historical prices")
     args = ap.parse_args()
     replay_from = None
     if args.replay_from:
-        h, m = (int(x) for x in args.replay_from.split(":"))
-        replay_from = datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+        replay_from = parse_replay_from(args.replay_from)
     cfg = load_config()
     kite = get_kite(cfg)
     notifier = Notifier(cfg)
@@ -118,7 +128,7 @@ def main() -> None:
             seen = [r for r in store.list_candles(name, 5, minutes=minutes) if r["closed"]]
             last_seen = datetime.fromisoformat(seen[-1]["start"]) if seen else None
             if replay_from is not None:
-                last_seen = replay_from if last_seen is None else min(last_seen, replay_from)
+                last_seen = replay_from   # an explicit start overrides what the previous run saw: replay exactly from there
             # the still-forming last candle belongs to the live builder, so history stops one short
             # ...but only if it really is still forming: after the close the last candle is already finished, and dropping
             # it made the next restart see a fresh breakout and alert again
@@ -324,7 +334,7 @@ def main() -> None:
             return
         if "ENTER" in action:
             side = "BUY_CE" if new_pos == 1 else "BUY_PE"
-            opt = pick_option(st.options, spot, side, st.index.strike_step)
+            opt = pick_option(st.options, spot, side, st.index.strike_step, today=candle.start.date())
             ltp = quote(opt)
             run.option = opt
             extra = dict(tradingsymbol=opt["tradingsymbol"], expiry=str(opt["expiry"]), strike=float(opt["strike"]),
@@ -365,7 +375,7 @@ def main() -> None:
         if store.signal_exists(skey, name, sig.time, sig.side, "ENTER"):
             print(f"[{sig.time:%H:%M}] {name}{lane.tag} {sig.side} already alerted for this candle, not repeating", flush=True)
             return
-        opt = pick_option(st.options, sig.spot, sig.side, st.index.strike_step)
+        opt = pick_option(st.options, sig.spot, sig.side, st.index.strike_step, today=sig.time.date())
         title = f"{name} {sig.side.replace('_', ' ')}{lane.tag}" + (" [caught up]" if caught_up else "")
         when = sig.time + timedelta(minutes=lane.minutes)   # the moment the candle closed and the signal fired
         late_note = "caught up (replayed from the day's candles): option priced at the signal candle's close" if caught_up else None
@@ -445,76 +455,94 @@ def main() -> None:
         )
 
     def catch_up(st: UnderlyingState, lane: Lane, strat: str) -> None:
-        """Start-up: work out what Strategy 2 / 3 did today while the engine was not running, and bring it up to date.
-        Today's candles are replayed through the same rules. A position the replay still has open is recorded if it has no alert
-        yet (it was entered before we started, or the alerts were cleared), so its exit will fire; trades that began and ended
-        while we were down are recorded too. Anything older than the last candle the previous run saw is left alone."""
+        """Start-up: work out what Strategy 2 / 3 did while the engine was not running, and bring it up to date.
+        Every session from the last candle the previous run saw (or --replay-from) up to today is replayed through the same rules,
+        one day at a time (a position never carries over a day). A position the replay still has open is recorded if it has no alert
+        yet, so its exit will fire; trades that began and ended while we were down are recorded too. A position still open at the end
+        of an earlier day is closed at that day's last candle, as the end-of-day square-off would have. Older than that is left alone."""
         run = lane.duals[strat]
         if len(lane.closes) < warmup_candles(lane.cfg, strat) or not lane.starts:
             return
         name, skey, index = st.index.name, lane.key(strat), st.index
-        today = datetime.now().date()
-        first = next((i for i, t in enumerate(lane.starts) if t.date() == today), None)
-        if first is None:
+        now = datetime.now()
+        start_day = (lane.last_seen or now).date()
+        days = sorted({t.date() for t in lane.starts if start_day <= t.date() <= now.date()})
+        if not days:
             return
         frame = dual_states(pd.Series(lane.highs), pd.Series(lane.lows), pd.Series(lane.closes), lane.cfg, strat)
         states = frame["state"].astype(int).tolist()
-        events, final = dual_events(states, first, lambda i: entry_allowed(
-            index, lane.starts[i] + timedelta(minutes=lane.minutes), cfg.no_trade_minutes))
-        run.state, run.position, run.day = states[-1], FLAT, ""
-        live = in_session(index, datetime.now()) and not squareoff_due(datetime.now(), index.close, cfg.paper_squareoff_minutes)
-        entry_recorded = False
+        delta = timedelta(minutes=lane.minutes)
         done = 0
-        for i, action, old, new in events:
-            t = lane.starts[i]
-            candle = Candle(t, lane.closes[i], lane.highs[i], lane.lows[i], lane.closes[i])
-            rec_exit = "EXIT" in action and entry_recorded
-            rec_enter = False
-            if "ENTER" in action:
-                side = "BUY_CE" if new == 1 else "BUY_PE"
-                exists = store.signal_exists(skey, name, t, side, "ENTER")
-                still_open = i == events[-1][0] and final != FLAT
-                rec_enter = exists or (lane.last_seen is not None and t >= lane.last_seen) or (still_open and live)
-            ds = DualState(states[i], None if pd.isna(frame["fast_line"].iloc[i]) else float(frame["fast_line"].iloc[i]),
-                           None if pd.isna(frame["slow_line"].iloc[i]) else float(frame["slow_line"].iloc[i]))
-            run.state, run.position = states[i - 1] if i > 0 else FLAT, old
-            run.day = f"{t:%Y-%m-%d}"
-            handle_dual(st, lane, candle, strat, True, ds, rec_enter, rec_exit)
-            done += int(rec_enter) + int(rec_exit)
-            entry_recorded = rec_enter if "ENTER" in action else False
-        run.state, run.position = states[-1], final
-        run.day = f"{today:%Y-%m-%d}" if final != FLAT else ""
-        if final != FLAT and not entry_recorded:
-            run.position, run.day = FLAT, ""   # entered before we could record it (market closed now): nothing to follow
-        if final != FLAT and run.option is None:
+        run.state, run.position, run.day = states[-1], FLAT, ""
+        for d in days:
+            idx = [i for i, t in enumerate(lane.starts) if t.date() == d]
+            first, end = idx[0], idx[-1] + 1
+            events, final = dual_events(states, first, lambda i: entry_allowed(index, lane.starts[i] + delta, cfg.no_trade_minutes), end)
+            live = d == now.date() and in_session(index, now) and not squareoff_due(now, index.close, cfg.paper_squareoff_minutes)
+            entry_recorded = False
+            for i, action, old, new in events:
+                t = lane.starts[i]
+                candle = Candle(t, lane.closes[i], lane.highs[i], lane.lows[i], lane.closes[i])
+                rec_exit = "EXIT" in action and entry_recorded
+                rec_enter = False
+                if "ENTER" in action:
+                    side = "BUY_CE" if new == 1 else "BUY_PE"
+                    exists = store.signal_exists(skey, name, t, side, "ENTER")
+                    still_open = i == events[-1][0] and final != FLAT
+                    rec_enter = exists or (lane.last_seen is not None and t >= lane.last_seen) or (still_open and live)
+                ds = DualState(states[i], None if pd.isna(frame["fast_line"].iloc[i]) else float(frame["fast_line"].iloc[i]),
+                               None if pd.isna(frame["slow_line"].iloc[i]) else float(frame["slow_line"].iloc[i]))
+                run.state, run.position = states[i - 1] if i > 0 else FLAT, old
+                run.day = f"{t:%Y-%m-%d}"
+                handle_dual(st, lane, candle, strat, True, ds, rec_enter, rec_exit)
+                done += int(rec_enter) + int(rec_exit)
+                entry_recorded = rec_enter if "ENTER" in action else False
+            if final != FLAT and entry_recorded and not live and paper:
+                # that session is over: the paper trader squares off at the close, so finish the caught-up position the same way
+                opt = run.option or {}
+                last = store.last_signal(skey, name)
+                sym = opt.get("tradingsymbol") or (last or {}).get("tradingsymbol")
+                paper.close_position(skey, name, "EOD", lane.closes[end - 1], price=option_price_at(st, lane, sym, lane.starts[end - 1]),
+                                     when=lane.starts[end - 1] + delta, note="caught up: closed at the last candle of the day")
+                run.position, run.day, run.option = FLAT, "", None
+            elif final != FLAT and entry_recorded and live:
+                run.position, run.day = final, f"{d:%Y-%m-%d}"
+            else:
+                run.position, run.day = FLAT, ""   # flat, or entered before we could record it: nothing to follow
+        run.state = states[-1]
+        if run.position != FLAT and run.option is None:
             last = store.last_signal(skey, name)
             if last and last["action"] == "ENTER" and last.get("tradingsymbol"):
                 run.option = {"tradingsymbol": last["tradingsymbol"], "expiry": last["expiry"], "strike": last["strike"]}
-        if run.position != FLAT and not live and paper:
-            # the market is shut: the paper trader squares off at the close, so finish the caught-up position the same way
-            hp = option_price_at(st, lane, (run.option or {}).get("tradingsymbol"), lane.starts[-1])
-            paper.close_position(skey, name, "EOD", lane.closes[-1], price=hp, when=lane.starts[-1] + timedelta(minutes=lane.minutes),
-                                 note="caught up: closed at the last candle of the day")
-            run.position, run.day = FLAT, ""
         if done:
-            print(f"[{name}] {lane.minutes}-min {STRATEGIES[strat]}: caught up {done} alert(s) for today", flush=True)
+            print(f"[{name}] {lane.minutes}-min {STRATEGIES[strat]}: caught up {done} alert(s) over {len(days)} day(s)", flush=True)
 
     def replay_bbrsi(st: UnderlyingState, lane: Lane) -> None:
-        """Only with --replay-from: replay Strategy 1 over today's candles from that time. Each setup is recorded as a caught-up alert
-        with its stop and target, and its paper trade is followed candle by candle: the first candle whose range touches the stop
-        (checked first) or the target closes it at the option's price at that candle's close, else it ends at the close of the day.
-        A setup that comes while the lane already holds a position on that index is recorded but not traded (one position per index)."""
+        """Only with --replay-from: replay Strategy 1 over the candles from that time up to today, day by day. Each setup is recorded as a
+        caught-up alert with its stop and target, and its paper trade is followed candle by candle: the first candle whose range touches
+        the stop (checked first) or the target closes it at the option's price at that candle's close; else it ends at the close of that
+        day. A setup that comes while the lane already holds a position on that index is recorded but not traded (one position per index)."""
         if replay_from is None or not lane.starts:
             return
         name, skey, lcfg = st.index.name, lane.key("bbrsi"), lane.cfg
-        today = datetime.now().date()
-        live = in_session(st.index, datetime.now()) and not squareoff_due(datetime.now(), st.index.close, cfg.paper_squareoff_minutes)
+        now = datetime.now()
+        live = in_session(st.index, now) and not squareoff_due(now, st.index.close, cfg.paper_squareoff_minutes)
         frame = pd.DataFrame({"high": lane.highs, "low": lane.lows, "close": lane.closes})
         delta = timedelta(minutes=lane.minutes)
         recorded = 0
+
+        def end_of_day(i: int) -> None:   # square off whatever this lane still holds at candle i, the last of its session
+            pos = paper.open_for(skey, name) if paper else None
+            if pos:
+                paper.close_position(skey, name, "EOD", lane.closes[i], price=option_price_at(st, lane, pos["tradingsymbol"], lane.starts[i]),
+                                     when=lane.starts[i] + delta, note="caught up: closed at the last candle of the day")
+        prev = None
         for i, t in enumerate(lane.starts):
-            if t.date() != today or t < replay_from:
+            if t < replay_from or t.date() > now.date():
                 continue
+            if prev is not None and lane.starts[prev].date() != t.date():
+                end_of_day(prev)               # a new session starts: the previous one is over
+            prev = i
             if paper:
                 pos = paper.open_for(skey, name)
                 if pos and t >= datetime.fromisoformat(pos["opened_at"]):
@@ -530,12 +558,10 @@ def main() -> None:
             before = store.signal_exists(skey, name, t, sig.side, "ENTER")
             emit_signal(st, lane, sig, caught_up=True)
             recorded += 0 if before else 1
-        pos = paper.open_for(skey, name) if paper else None
-        if pos and not live:   # the market is shut: the paper trader squares off at the close, so finish it the same way
-            paper.close_position(skey, name, "EOD", lane.closes[-1], price=option_price_at(st, lane, pos["tradingsymbol"], lane.starts[-1]),
-                                 when=lane.starts[-1] + delta, note="caught up: closed at the last candle of the day")
+        if prev is not None and not (live and lane.starts[prev].date() == now.date()):
+            end_of_day(prev)   # the last session replayed is over (a session still running keeps its position, watched live)
         if recorded:
-            print(f"[{name}] {lane.minutes}-min {STRATEGIES['bbrsi']}: replayed {recorded} setup(s) for today", flush=True)
+            print(f"[{name}] {lane.minutes}-min {STRATEGIES['bbrsi']}: replayed {recorded} setup(s)", flush=True)
 
     def fill_gap(st: UnderlyingState, lane: Lane, ts: datetime) -> None:
         """A tick arrived long after the forming candle began (the laptop slept, or the feed dropped): fetch the candles that closed

@@ -66,7 +66,9 @@ DUAL_STRATEGIES = ("st2", "st3")
 # Every strategy runs on each of these candle sizes (minutes), each with its own alerts and its own paper account.
 # A "lane" is one strategy on one candle size. The 5-minute lane keeps the plain strategy key ("bbrsi", "st2") so all the
 # data recorded before 1-minute candles were added still belongs to it; other sizes are tagged "<strategy>@<minutes>".
-TIMEFRAMES = (5, 1)
+# The candle sizes the app runs. 1-minute candles were removed (poor results); the settings for them below (RSI_BY_TIMEFRAME,
+# FILTER_PAIR_BY_TIMEFRAME) and the 1-minute candle table are kept, so adding 1 back here, as (5, 1), brings those lanes back.
+TIMEFRAMES = (5,)
 BASE_TIMEFRAME = 5
 
 
